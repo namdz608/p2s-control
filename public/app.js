@@ -1160,6 +1160,19 @@ function openLibraryFolder(id) {
   UI.folderId = id;
   renderLibrary();
 }
+function formatUploadedAt(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const hasTime = /T\d{2}:\d{2}/.test(String(value));
+  const formatted = date.toLocaleString('vi-VN', {
+    timeZone: hasTime ? 'Asia/Ho_Chi_Minh' : 'UTC',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    ...(hasTime ? { hour: '2-digit', minute: '2-digit' } : {}),
+  });
+  return hasTime ? `Tải lên ${formatted}` : formatted;
+}
 function renderLibrary() {
   const projects = UI.projects.filter((project) => (project.folderId || '') === UI.folderId);
   const current = UI.folders.find((folder) => folder.id === UI.folderId);
@@ -1179,7 +1192,7 @@ function renderLibrary() {
     ? projects
         .map(
           (project) =>
-            `<article class="card project-card" draggable="true" data-drag-project="${project.id}"><div class="project-art"><img src="${API_BASE}/projects/${project.id}/preview" draggable="false" alt="Xem trước ${escape(project.name)}" onerror="this.remove()" />${icon('cube')}</div><h3 title="${escape(project.name)}">${escape(project.name)}</h3><div class="project-meta"><span>${project.plates.length} plate</span><span>${(project.size / 1024 ** 2).toFixed(1)} MB</span><span>${new Date(project.addedAt).toLocaleDateString('vi-VN')}</span></div><div class="project-actions"><button class="button secondary project-print" data-project="${project.id}" ${UI.queue.active ? 'disabled' : ''}>${icon('play')} In riêng</button><a class="button secondary" href="${API_BASE}/projects/${project.id}/file">Tải xuống</a><button class="text-button" data-delete="${project.id}">Xóa</button></div><label class="project-folder-select">Chuyển tới thư mục<select data-move-project="${project.id}">${folderOptions(project.folderId || '')}</select></label></article>`,
+            `<article class="card project-card" draggable="true" data-drag-project="${project.id}"><div class="project-art"><img src="${API_BASE}/projects/${project.id}/preview" draggable="false" alt="Xem trước ${escape(project.name)}" onerror="this.remove()" />${icon('cube')}</div><h3 title="${escape(project.name)}">${escape(project.name)}</h3><div class="project-meta"><span>${project.plates.length} plate</span><span>${(project.size / 1024 ** 2).toFixed(1)} MB</span><span>${formatUploadedAt(project.addedAt)}</span></div><div class="project-actions"><button class="button secondary project-print" data-project="${project.id}" ${UI.queue.active ? 'disabled' : ''}>${icon('play')} In riêng</button><a class="button secondary" href="${API_BASE}/projects/${project.id}/file">Tải xuống</a><button class="text-button" data-delete="${project.id}">Xóa</button></div><label class="project-folder-select">Chuyển tới thư mục<select data-move-project="${project.id}">${folderOptions(project.folderId || '')}</select></label></article>`,
         )
         .join('')
     : `<div class="library-empty">${icon('file')}<h3>${current ? 'Thư mục chưa có tệp.' : 'Bản in tiếp theo bắt đầu ở đây.'}</h3><p>Kéo tệp vào thư mục phía trên hoặc chọn thư mục đích rồi bấm Thêm tệp in.</p></div>`;

@@ -31,6 +31,18 @@ async function ui() {
   return { nodes, node, context };
 }
 
+test('print files show the upload time in Vietnam local time', async () => {
+  const f = await ui();
+  vm.runInContext(
+    `UI.projects = [{ id: 'a', name: '01-Part-AMS1', size: 10, addedAt: '2026-11-29T03:15:00.000Z', plates: [{number: 1}], folderId: '' }]; UI.folders = []; UI.folderId = ''; renderLibrary();`,
+    f.context,
+  );
+  const html = f.node('#projects-list').innerHTML;
+  assert.match(html, /Tải lên/);
+  assert.match(html, /29\/11\/2026/);
+  assert.match(html, /10:15/);
+});
+
 test('missing SD card does not lock the print setup button without explanation', async () => {
   const f = await ui();
   await vm.runInContext('loadProjects()', f.context);
