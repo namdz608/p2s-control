@@ -76,6 +76,8 @@ test('a reported printer error does not block sending a ready print', () => {
     { status: 'IDLE', sdcard: true, printError: 50348044, ams: [] },
   );
   assert.equal(request.print.command, 'project_file');
+  assert.equal(request.print.bed_leveling, true);
+  assert.equal(request.print.auto_bed_leveling, 1);
 });
 
 test('manual individual print honors A2 even when file name says AMS4 and reported color differs', () => {

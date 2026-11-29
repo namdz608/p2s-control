@@ -61,6 +61,7 @@ export function buildPrintRequest(project, input, state) {
       ams_mapping: mapping,
       bed_type: 'auto',
       bed_leveling: true,
+      auto_bed_leveling: 1, // Bambu Studio mode On, which requests leveling before every print.
       flow_cali: true,
       vibration_cali: true,
       layer_inspect: false,
