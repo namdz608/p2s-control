@@ -844,6 +844,7 @@ const filamentSteps = {
   verify_new: ['finish', 'Hoàn tất'],
   ready_new: ['pushNew', 'Đẩy sợi mới'],
   ready_purge: ['pushPurge', 'Đùn 10 mm'],
+  ready_unload: ['confirmUnload', 'Unload cuộn'],
 };
 const filamentCancellable = new Set([
   'heating_old',
@@ -857,6 +858,8 @@ const filamentCancellable = new Set([
   'awaiting_purge_heat',
   'heating_purge',
   'ready_purge',
+  'heating_unload',
+  'ready_unload',
   'awaiting_clear_heat',
   'heating_clear',
   'parked_clear',
@@ -892,13 +895,16 @@ function renderFilamentChange() {
   const mode = change.active ? change.mode || 'change' : UI.filamentMode || 'change';
   const retract = mode === 'retract';
   const purge = mode === 'purge';
+  const unload = mode === 'unload';
   const clear = mode === 'clear';
-  const manualExtrusion = purge || retract;
-  const startBlocker = filamentStartBlocker(manualExtrusion, clear);
+  const manualExtrusion = purge || retract || unload;
+  const startBlocker = filamentStartBlocker(purge || retract, clear);
   const next =
     retract && change.status === 'ready_purge'
       ? change.loaded && !change.pausedPullback && ['retractPurge', 'Lùi sợi 10 mm']
-      : filamentSteps[change.status];
+      : unload && change.status === 'ready_unload'
+        ? change.loaded && filamentSteps.ready_unload
+        : filamentSteps[change.status];
   const lastVerified =
     change.status === 'uncertain' && change.lastVerified
       ? ` Bước gần nhất: ${change.lastVerified}.`
@@ -908,11 +914,13 @@ function renderFilamentChange() {
       ? `${change.message}${lastVerified}`
       : clear
         ? 'Nung đầu phun cho nhựa cũ mềm, rồi đưa đầu phun ra cửa và di chuyển quanh đó. Bàn in phải trống.'
-        : retract
-          ? 'Nung đầu phun để lùi sợi 10 mm. Kiểm tra đầu phun ở máng xả qua camera.'
-          : purge
-            ? 'Nung đầu phun để đùn một nhịp. Kiểm tra đầu phun ở máng xả qua camera.'
-            : 'Chọn cuộn mới để bắt đầu.';
+        : unload
+          ? 'Nung đầu phun rồi rút sợi đang kẹp về khay để tháo cuộn. Máy phải đang rảnh.'
+          : retract
+            ? 'Nung đầu phun để lùi sợi 10 mm. Kiểm tra đầu phun ở máng xả qua camera.'
+            : purge
+              ? 'Nung đầu phun để đùn một nhịp. Kiểm tra đầu phun ở máng xả qua camera.'
+              : 'Chọn cuộn mới để bắt đầu.';
   const statusMessage = !change.active && startBlocker ? startBlocker : message;
   const progress = change.status !== 'idle' || startBlocker ? statusMessage : '';
   const nozzle = `Đầu phun ${number(p.nozzle?.current)} °C`;
@@ -926,15 +934,19 @@ function renderFilamentChange() {
     activeMode === 'purge' ? 'Xem tiến độ đùn' : 'Nung và đẩy xuống';
   $('#filament-retract-open').textContent =
     activeMode === 'retract' ? 'Xem tiến độ lùi sợi' : 'Lùi sợi 10 mm';
+  $('#filament-unload-open').textContent =
+    activeMode === 'unload' ? 'Xem tiến độ unload' : 'Unload cuộn';
   $('#filament-clear-open').textContent =
     activeMode === 'clear' ? 'Xem đầu phun' : 'Nung và đưa ra cửa';
   $('#filament-title').textContent = clear
     ? 'Nung và đưa đầu phun ra cửa'
-    : retract
-      ? 'Lùi sợi 10 mm'
-      : purge
-        ? 'Nung và đẩy xuống'
-        : 'Đẩy nhựa cũ và nạp nhựa mới';
+    : unload
+      ? 'Unload cuộn'
+      : retract
+        ? 'Lùi sợi 10 mm'
+        : purge
+          ? 'Nung và đẩy xuống'
+          : 'Đẩy nhựa cũ và nạp nhựa mới';
   const status = $('#filament-status');
   const actualTarget =
     (manualExtrusion || clear) && change.active
@@ -1757,6 +1769,7 @@ $('#system-check').addEventListener('click', action(runSystemCheck));
 $('#filament-open').addEventListener('click', () => openFilamentChange());
 $('#filament-purge-open').addEventListener('click', () => openFilamentChange('purge'));
 $('#filament-retract-open').addEventListener('click', () => openFilamentChange('retract'));
+$('#filament-unload-open').addEventListener('click', () => openFilamentChange('unload'));
 $('#filament-clear-open').addEventListener('click', () => openFilamentChange('clear'));
 $('#filament-camera-refresh').addEventListener('click', () => {
   $('#filament-camera-status').textContent = 'Đang lấy ảnh buồng in…';
@@ -1792,7 +1805,12 @@ $('#filament-form').addEventListener('submit', (event) => {
 });
 $('#filament-purge-form').addEventListener('submit', (event) => {
   event.preventDefault();
-  const action = UI.filamentMode === 'retract' ? 'startRetract' : 'startPurge';
+  const action =
+    UI.filamentMode === 'retract'
+      ? 'startRetract'
+      : UI.filamentMode === 'unload'
+        ? 'startUnload'
+        : 'startPurge';
   return sendFilamentAction(action, { temperature: Number($('#filament-purge-temp').value) });
 });
 $('#filament-clear-form').addEventListener('submit', async (event) => {
@@ -1810,13 +1828,16 @@ $('#filament-actions').addEventListener('click', async (event) => {
   const name = event.target.closest('[data-filament-action]')?.dataset.filamentAction;
   const id = UI.printer.filamentChange?.id;
   const retract = name === 'retractPurge';
-  if (retract || name === 'pushOld' || name === 'pushNew' || name === 'pushPurge') {
+  const unload = name === 'confirmUnload';
+  if (retract || unload || name === 'pushOld' || name === 'pushNew' || name === 'pushPurge') {
     const confirmed = await confirmAction(
-      'Kiểm tra vị trí đầu phun',
-      retract || name === 'pushPurge'
-        ? 'Xác nhận qua camera đầu phun đang ở trên máng xả và không có vật cản.'
-        : 'Xác nhận đầu phun đang ở trên máng xả và không có vật cản.',
-      retract ? 'Xác nhận và lùi 10 mm' : 'Xác nhận và đẩy 10 mm',
+      unload ? 'Unload cuộn đang kẹp?' : 'Kiểm tra vị trí đầu phun',
+      unload
+        ? 'Máy sẽ rút sợi khỏi đầu phun về khay. Xác nhận đầu phun đang ở trên máng xả và không có vật cản.'
+        : retract || name === 'pushPurge'
+          ? 'Xác nhận qua camera đầu phun đang ở trên máng xả và không có vật cản.'
+          : 'Xác nhận đầu phun đang ở trên máng xả và không có vật cản.',
+      unload ? 'Xác nhận và unload' : retract ? 'Xác nhận và lùi 10 mm' : 'Xác nhận và đẩy 10 mm',
     );
     if (!confirmed) return;
   }

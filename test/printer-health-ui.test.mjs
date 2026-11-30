@@ -216,6 +216,51 @@ test('the dedicated retract workflow offers reverse motion after heating', async
   assert.equal(f.node('#filament-extra').hidden, true);
 });
 
+test('Materials opens an unload dialog and only offers the pull after the nozzle is hot', async () => {
+  const f = await fixture();
+  const html = await readFile(new URL('../server/views/index.html', import.meta.url), 'utf8');
+  assert.match(html, /<button id="filament-unload-open"[^>]*>\s*Unload cuộn\s*<\/button>/);
+  vm.runInContext(
+    f.source.slice(
+      f.source.indexOf("$('#filament-open').addEventListener"),
+      f.source.indexOf("$('#filament-camera-refresh').addEventListener"),
+    ),
+    f.context,
+  );
+  vm.runInContext(
+    f.source.slice(
+      f.source.indexOf("$('#filament-purge-form').addEventListener"),
+      f.source.indexOf("$('#filament-clear-form').addEventListener"),
+    ),
+    f.context,
+  );
+  vm.runInContext(
+    `UI.printer.status = 'IDLE'; UI.printer.filamentChange = {status:'idle', active:false, loaded:true};
+     calls=[]; sendFilamentAction=async(...args)=>calls.push(args); renderFilamentChange();`,
+    f.context,
+  );
+  f.node('#filament-unload-open').listeners.click();
+  assert.equal(f.node('#filament-dialog').open, true);
+  assert.equal(f.node('#filament-title').textContent, 'Unload cuộn');
+  assert.equal(f.node('#filament-purge-form').hidden, false);
+  assert.equal(f.node('#filament-form').hidden, true);
+  assert.match(f.node('#filament-status').textContent, /tháo cuộn/);
+  f.node('#filament-purge-temp').value = '215';
+  await f.node('#filament-purge-form').listeners.submit({ preventDefault() {} });
+  assert.deepEqual(JSON.parse(vm.runInContext('JSON.stringify(calls)', f.context)), [
+    ['startUnload', { temperature: 215 }],
+  ]);
+  vm.runInContext(
+    `UI.printer.filamentChange = {status:'ready_unload', mode:'unload', active:true, loaded:true}; renderFilamentChange();`,
+    f.context,
+  );
+  assert.equal(f.node('#filament-next').hidden, false);
+  assert.equal(f.node('#filament-next').textContent, 'Unload cuộn');
+  assert.equal(f.node('#filament-next').dataset.filamentAction, 'confirmUnload');
+  vm.runInContext(`UI.printer.filamentChange.loaded = false; renderFilamentChange();`, f.context);
+  assert.equal(f.node('#filament-next').hidden, true);
+});
+
 test('stuck-nozzle control heats before moving and stays locked while printing', async () => {
   const f = await fixture();
   const html = await readFile(new URL('../server/views/index.html', import.meta.url), 'utf8');

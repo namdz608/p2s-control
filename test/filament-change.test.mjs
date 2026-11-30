@@ -570,6 +570,47 @@ test('clearing a stuck nozzle refuses a busy printer, a missing confirmation, an
   assert.equal(sent.length, 0);
 });
 
+test('unloads the gripped spool only after the nozzle is hot and the extruder reports it is out', async (t) => {
+  const { printer, sent, report, action, status } = setup(t);
+  const startUnload = {
+    type: 'filamentChange',
+    action: 'startUnload',
+    confirmed: true,
+    temperature: 220,
+  };
+  await report({ gcode_state: 'RUNNING' });
+  await assert.rejects(printer.command(startUnload), /bận|rảnh/i);
+  assert.equal(sent.length, 0);
+  await report({ gcode_state: 'IDLE', ...extruder(255) });
+  await assert.rejects(printer.command(startUnload), /kẹp sợi/);
+  assert.equal(sent.length, 0);
+  await report(extruder(1));
+  assert.equal((await printer.command(startUnload)).mode, 'unload');
+  assert.equal(sent[0].param, 'M104 S220\n');
+  await assert.rejects(action('confirmUnload'), /đủ nhiệt/);
+  await report({ nozzle_target_temper: 220, nozzle_temper: 220, ...extruder(0) });
+  await assert.rejects(action('confirmUnload'), /nguồn filament/i);
+  await report(extruder(1));
+  await assert.rejects(action('confirmUnload', false), /xác nhận/);
+  await action('confirmUnload');
+  assert.equal(status(), 'unloading_spool');
+  assert.equal(sent[1].command, 'ams_change_filament');
+  assert.equal(sent[1].target, 255);
+  assert.equal(sent[1].slot_id, 255);
+  assert.equal(sent[1].curr_temp, 220);
+  await report({ ...extruder(255), ams_status: 0 });
+  assert.equal(sent.length, 2, 'a resting report alone must not finish or load another spool');
+  await report({ ...extruder(1, { busy: true }), ams_status: 0x103 });
+  await report({ ...extruder(255), ams_status: 0 });
+  assert.equal(status(), 'cooling');
+  assert.equal(sent.length, 3);
+  assert.equal(sent[2].param, 'M104 S0\n');
+  assert.equal(sent.filter((message) => message.command === 'ams_change_filament').length, 1);
+  await report({ nozzle_target_temper: 0 });
+  assert.equal(status(), 'completed');
+  assert.match(printer.snapshot().filamentChange.message, /tháo cuộn/);
+});
+
 test('a rejected door move is not sent again', async (t) => {
   const { printer, sent, report, status } = setup(t);
   await printer.command({

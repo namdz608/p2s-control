@@ -10,6 +10,7 @@ const startingModes = new Map([
   ['startPurge', 'purge'],
   ['startRetract', 'retract'],
   ['startClear', 'clear'],
+  ['startUnload', 'unload'],
 ]);
 const purgeModes = new Set(['purge', 'retract']);
 const purgeMotion = new Set(['pushing_purge', 'retracting_purge']);
@@ -18,6 +19,7 @@ const motion = new Set([
   'unloading',
   'loading',
   'pushing_new',
+  'unloading_spool',
   ...purgeMotion,
   'moving_clear',
 ]);
@@ -67,6 +69,8 @@ const verifiedSteps = {
   verify_new: 'Đã nạp sợi mới',
   ready_new: 'Đầu phun đủ nhiệt để đẩy thêm',
   ready_purge: 'Đầu phun đủ nhiệt để đùn',
+  ready_unload: 'Đầu phun đủ nhiệt để unload cuộn',
+  unloading_spool: 'Đã gửi lệnh rút sợi',
 };
 const messages = {
   idle: 'Chọn cuộn mới để bắt đầu.',
@@ -91,6 +95,9 @@ const messages = {
   awaiting_clear_heat: 'Đã gửi yêu cầu nung. Đang chờ P2S xác nhận nhiệt độ.',
   heating_clear: 'Đang nung đầu phun. Đủ nhiệt sẽ đưa đầu phun ra cửa và di chuyển quanh đó.',
   moving_clear: 'Đầu phun đã đủ nhiệt. Đang đưa ra cửa.',
+  heating_unload: 'Đang nung đầu phun để rút sợi đang kẹp.',
+  ready_unload: 'Đã đủ nhiệt. Kiểm tra đầu phun ở trên máng xả rồi bấm Unload cuộn.',
+  unloading_spool: 'Đang rút sợi về khay. Với cuộn ngoài, làm theo hướng dẫn trên màn hình máy.',
   parked_clear:
     'Đầu phun đã ra phía cửa và vẫn đang nóng. Kéo nhựa cũ, rồi bấm Kết thúc để tắt gia nhiệt.',
   cooling: 'Đang chờ máy xác nhận đã tắt gia nhiệt.',
@@ -325,18 +332,20 @@ export class PrinterFilamentService {
     const mode = startingModes.get(input.action) ?? this.state.mode;
     const purge = purgeModes.has(mode);
     const clear = mode === 'clear';
+    const unload = mode === 'unload';
     const report = this.printer.snapshot();
     if (
       !this.telemetryFresh(report) ||
-      ((purge || clear) && !report.fieldFresh.nozzle_target_temper)
+      ((purge || clear || unload) && !report.fieldFresh.nozzle_target_temper)
     )
       await this.printer.refreshStatus(10000, [
         'gcode_state',
         'print_error',
         'hms',
         ...telemetryFields,
-        ...(purge || clear ? ['nozzle_target_temper'] : []),
+        ...(purge || clear || unload ? ['nozzle_target_temper'] : []),
       ]);
+    if (unload) return this.commandUnload(input);
     if (purge) return this.commandPurge(input);
     if (clear) return this.commandClear(input);
     if (input.action === 'start') {
@@ -434,6 +443,55 @@ export class PrinterFilamentService {
     return this.snapshot();
   }
 
+  async commandUnload(input) {
+    const status = this.state.status;
+    const invalid = () => new AppError('Thao tác không phù hợp với bước unload hiện tại.', 409);
+    if (input.action === 'startUnload') {
+      if (this.active) throw new AppError('Đang có một thao tác filament.', 409);
+      const { extruder } = this.checkIdle();
+      if (!extruder.loaded || !extruder.source)
+        throw new AppError('Đầu đùn phải còn kẹp sợi trước khi unload cuộn.', 409);
+      if (!temperature(input.temperature)) throw new AppError('Nhập nhiệt độ từ 170 đến 300 °C.');
+      this.oldSource = extruder.source;
+      this.state = {
+        id: randomUUID(),
+        mode: 'unload',
+        temperature: input.temperature,
+        source: extruder.source,
+      };
+      await this.heat('heating_unload', input.temperature);
+      return this.snapshot();
+    }
+    if (!this.active || input.id !== this.state.id)
+      throw new AppError('Thao tác đã thay đổi. Tải lại trạng thái đổi filament.', 409);
+    if (input.action === 'cancel' && !motion.has(status) && status !== 'cooling') {
+      this.checkIdle({ faults: false });
+      await this.cool('cancelled', 'Đã kết thúc thao tác unload cuộn.');
+      return this.snapshot();
+    }
+    if (input.action !== 'confirmUnload') throw invalid();
+    if (status === 'heating_unload') throw new AppError('Đầu phun chưa đủ nhiệt.', 409);
+    if (status !== 'ready_unload') throw invalid();
+    const { state, extruder } = this.checkIdle();
+    if (!extruder.loaded || extruder.source !== this.oldSource)
+      throw new AppError('Nguồn filament ở đầu đùn đã thay đổi. Kiểm tra P2S.', 409);
+    if (
+      !state.fieldFresh.nozzle_temper ||
+      !state.fieldFresh.nozzle_target_temper ||
+      state.nozzle.target !== this.state.temperature ||
+      Math.abs(state.nozzle.current - this.state.temperature) > 3
+    )
+      throw new AppError('Đầu phun chưa đủ nhiệt hoặc nhiệt độ đã thay đổi.', 409);
+    await this.send('unloading_spool', 'ams_change_filament', {
+      ams_id: extruder.ams,
+      slot_id: 255,
+      target: 255,
+      curr_temp: this.state.temperature,
+      tar_temp: this.state.temperature,
+    });
+    return this.snapshot();
+  }
+
   async commandClear(input) {
     const status = this.state.status;
     const invalid = () =>
@@ -467,7 +525,9 @@ export class PrinterFilamentService {
     const raw = this.printer.raw.print ?? {};
     if (delta.nozzle_target_temper === this.state.temperature) this.clearHeatSeen = true;
     const leftIdle =
-      Boolean(delta.gcode_state) && !resting.has(delta.gcode_state) && delta.gcode_state !== 'PAUSE';
+      Boolean(delta.gcode_state) &&
+      !resting.has(delta.gcode_state) &&
+      delta.gcode_state !== 'PAUSE';
     if (rejected || leftIdle) {
       this.interrupt(
         leftIdle
@@ -706,6 +766,58 @@ export class PrinterFilamentService {
     }
   }
 
+  async observeUnload(delta, snapshot, extruder, rejected, newExtruder, newExtruderState, newAms) {
+    const status = this.state.status;
+    const raw = this.printer.raw.print ?? {};
+    const newFault =
+      (Object.hasOwn(delta, 'print_error') || Object.hasOwn(delta, 'hms')) &&
+      printerFaults(snapshot).some((fault) => fault.severity === 'error');
+    if (rejected || newFault || (delta.gcode_state && !resting.has(delta.gcode_state))) {
+      this.interrupt(
+        'Máy báo lỗi, từ chối lệnh hoặc bắt đầu tác vụ khác. Kiểm tra trực tiếp trên P2S.',
+      );
+      return;
+    }
+    if (status === 'cooling' && delta.nozzle_target_temper === 0) {
+      this.set(this.afterCooling, this.coolingMessage);
+      return;
+    }
+    if (status === 'heating_unload') {
+      if (Number.isFinite(delta.nozzle_temper)) this.observedTemperature = true;
+      if (
+        this.observedTemperature &&
+        raw.nozzle_target_temper === this.state.temperature &&
+        Math.abs(raw.nozzle_temper - this.state.temperature) <= 3
+      )
+        this.set('ready_unload');
+      return;
+    }
+    if (status !== 'unloading_spool' || !(newExtruder || newExtruderState || newAms)) return;
+    const amsState = raw.ams_status >> 8;
+    this.observedSource ||= newExtruder;
+    this.observedAms ||= newAms;
+    if ((newExtruderState && extruder?.busy) || (newAms && amsState === 1))
+      this.observedAction = true;
+    if (
+      !this.observedAction ||
+      !this.observedSource ||
+      !this.observedAms ||
+      !this.telemetryFresh(snapshot) ||
+      !extruder ||
+      extruder.busy ||
+      ![0, 3].includes(amsState) ||
+      extruder.loaded ||
+      extruder.source
+    )
+      return;
+    try {
+      this.checkIdle({ faults: false });
+      await this.cool('completed', 'Đã rút sợi. Có thể tháo cuộn.');
+    } catch {
+      this.interrupt('Sợi đã rút khỏi đầu phun. Chưa tắt được gia nhiệt. Kiểm tra P2S.');
+    }
+  }
+
   async observe(report) {
     const delta = report.print;
     if (!delta) return;
@@ -730,6 +842,16 @@ export class PrinterFilamentService {
     if (purgeModes.has(this.state.mode))
       return this.observePurge(delta, snapshot, extruder, rejected, newExtruder);
     if (this.state.mode === 'clear') return this.observeClear(delta, snapshot, rejected);
+    if (this.state.mode === 'unload')
+      return this.observeUnload(
+        delta,
+        snapshot,
+        extruder,
+        rejected,
+        newExtruder,
+        newExtruderState,
+        newAms,
+      );
     const newFault =
       (Object.hasOwn(delta, 'print_error') || Object.hasOwn(delta, 'hms')) &&
       printerFaults(snapshot).some((fault) => fault.severity === 'error');
