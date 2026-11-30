@@ -5,7 +5,7 @@ services:
     user: "0:0"
     network_mode: none
     restart: "no"
-    command: ["node", "-e", "const fs=require('node:fs');for(const p of ['/data','/camera']){fs.mkdirSync(p,{recursive:true});fs.chmodSync(p,0o700);fs.chownSync(p,1000,1000)}"]
+    command: ["node", "-e", "const fs=require('node:fs');for(const p of ['/data','/camera']){fs.mkdirSync(p,{recursive:true});fs.chmodSync(p,0o700);fs.chownSync(p,1000,1000)} fs.rmSync('/camera/go2rtc.ready',{force:true})"]
     volumes:
       - printer-data:/data
       - camera-data:/camera
@@ -46,7 +46,7 @@ services:
         condition: service_healthy
         restart: true
     entrypoint: ["/bin/sh", "-c"]
-    command: ["while [ ! -f /config/go2rtc.yaml ]; do sleep 1; done; exec go2rtc -config /config/go2rtc.yaml"]
+    command: ["i=0; while [ ! -f /config/go2rtc.ready ] && [ \"$i\" -lt 30 ]; do i=$((i+1)); sleep 1; done; exec go2rtc -config /config/go2rtc.yaml"]
     volumes:
       - camera-data:/config
     cap_drop: [ALL]

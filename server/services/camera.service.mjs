@@ -28,6 +28,9 @@ export class CameraService {
         streams,
       }),
     );
+    // go2rtc rewrites this file and drops the frame cap. The camera container
+    // waits for this stamp so it starts only after the full config is in place.
+    await atomicWrite(path.join(this.directory, 'go2rtc.ready'), '');
   }
   sources(config) {
     return [

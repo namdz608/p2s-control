@@ -47,6 +47,7 @@ test('camera source is accepted by go2rtc API that rejects sources containing sp
     await camera.configure();
     const config = JSON.parse(await readFile(path.join(dir, 'go2rtc.yaml'), 'utf8'));
     assert.match(config.ffmpeg.mjpeg, /scale=960:540,fps=5/);
+    assert.equal(await readFile(path.join(dir, 'go2rtc.ready'), 'utf8'), '');
   } finally {
     await new Promise((resolve) => upstream.close(resolve));
     await rm(dir, { recursive: true, force: true });
