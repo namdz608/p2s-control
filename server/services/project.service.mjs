@@ -4,6 +4,7 @@ import { AppError } from '../errors/app-error.mjs';
 import { ProjectModel } from '../models/project.model.mjs';
 import { ProjectFolderModel } from '../models/project-folder.model.mjs';
 import { inspectArchive, readPlatePreview } from './project-archive.service.mjs';
+import { disablePrimeLine } from './project-prime-line.service.mjs';
 import { buildPrintRequest } from './print-request.service.mjs';
 import { uploadPrinterFile } from './printer-file.service.mjs';
 
@@ -86,6 +87,7 @@ export class ProjectService {
   async add(file, destination) {
     const folderId = await this.validateFolder(destination);
     const details = await inspectArchive(file.path);
+    await disablePrimeLine(file.path);
     return this.model.add(file, { ...details, folderId });
   }
 
