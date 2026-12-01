@@ -24,7 +24,7 @@ export class CameraService {
         rtsp: { listen: '127.0.0.1:8554' },
         webrtc: { listen: '' },
         log: { level: 'fatal' },
-        ffmpeg: { mjpeg: '-c:v mjpeg -vf scale=960:540,fps=5' },
+        ffmpeg: { mjpeg: '-c:v mjpeg -q:v 2 -vf scale=1920:1080:flags=lanczos,fps=5' },
         streams,
       }),
     );
@@ -80,7 +80,7 @@ export class CameraService {
     try {
       await this.configure();
       const upstream = await fetch(
-        `${this.baseURL}/api/${stream ? 'stream.mjpeg?src=p2s' : 'frame.jpeg?src=p2s&width=960&height=540'}`,
+        `${this.baseURL}/api/${stream ? 'stream.mjpeg?src=p2s' : 'frame.jpeg?src=p2s&width=1920&height=1080'}`,
         { signal: signal ? AbortSignal.any([signal, abort.signal]) : abort.signal },
       );
       clearTimeout(timeout);

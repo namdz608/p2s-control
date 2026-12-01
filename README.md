@@ -56,7 +56,7 @@ Ubuntu phải truy cập được IP máy in. Máy Ubuntu trong cùng LAN dùng 
 - Trạng thái tự cập nhật mỗi 3 giây: tác vụ, lớp in, tiến độ, thời gian còn lại, nhiệt đầu phun/bàn/buồng in, trạng thái thẻ nhớ.
 - Tạm dừng, tiếp tục, dừng in; đổi tốc độ, bật/tắt đèn; đặt nhiệt đầu phun 0–300°C và bàn in 0–110°C. Lệnh dừng và gia nhiệt cần xác nhận.
 - Đọc nhiều hộp AMS: khay, loại vật liệu, màu, lượng còn lại nếu máy cung cấp, độ ẩm thực và nhiệt độ.
-- Camera RTSPS của P2S qua go2rtc, chuyển sang MJPEG 960×540/5 fps để trình duyệt xem trực tiếp. Giới hạn 3 lượt xem cùng lúc. Chỉ cổng web được publish ra host; dịch vụ camera ở mạng Docker nội bộ.
+- Camera RTSPS của P2S qua go2rtc, chuyển sang MJPEG 1920×1080/5 fps để trình duyệt xem trực tiếp. Giới hạn 3 lượt xem cùng lúc. Chỉ cổng web được publish ra host; dịch vụ camera ở mạng Docker nội bộ.
 - Trang **Timelapse** có ghi thủ công, tự ghi theo từng bản in, xem và tải MP4, xóa bản ghi và ghép lại sau gián đoạn. Mặc định chụp mỗi 10 giây, xuất MP4 H.264 24 fps; thay đổi khoảng chụp 2–300 giây và video 1–60 fps qua API (giao diện có 12/24/30/60 fps). Bấm **Lưu thiết lập** sau khi bật tự ghi. Thiết lập lưu trên server; đóng trình duyệt hoặc tắt xem camera không dừng ghi.
 - Thư viện `.gcode.3mf` tối đa 200 MB/tệp: đọc plate và vật liệu từ ZIP/XML, chọn plate, ánh xạ vật liệu AMS, gửi tệp tới thẻ nhớ qua FTPS rồi yêu cầu bắt đầu in. File STL hoặc 3MF chưa slice không được chấp nhận.
 - Nút **In tất cả** tạo hàng đợi chạy ở server, xếp tên tệp theo số (01 → 02 → 03…), in các plate theo thứ tự và chỉ chuyển lượt sau khi máy xác nhận đúng tác vụ đã hoàn thành. Đóng trình duyệt không ngắt hàng đợi. Chế độ này dùng cho máy có cơ chế tự dọn bàn giữa các lượt. Hủy hàng đợi bỏ các lượt còn lại; Dừng in dừng tác vụ trên máy và hủy hàng đợi.
@@ -144,7 +144,7 @@ Sau khi Docker đã chạy, kiểm thử đường chuyển đổi camera bằng
 docker compose exec -T web node --input-type=module < test/camera-smoke.mjs
 ```
 
-Kết quả mong đợi: HTTP 200, `multipart/x-mixed-replace`, JPEG `960×540`. Báo cáo các kiểm tra đã thực hiện và lỗi đã sửa nằm trong [VERIFICATION.md](VERIFICATION.md).
+Kết quả mong đợi: HTTP 200, `multipart/x-mixed-replace`, JPEG `1920×1080`. Báo cáo các kiểm tra đã thực hiện và lỗi đã sửa nằm trong [VERIFICATION.md](VERIFICATION.md).
 
 Kiểm thử MQTT dùng broker TLS cục bộ (cần `openssl`), không phát lệnh đến máy in thật. Kiểm thử còn bao gồm xác thực HTTP, CSRF, mã hóa cấu hình, parser delta P2S, kiểm tra ZIP/XML và ánh xạ AMS. Để chạy không dùng Docker, cung cấp `APP_PASSWORD`, `DATA_DIR`, `CAMERA_CONFIG_DIR` và `CAMERA_URL` phù hợp rồi `npm start`.
 
