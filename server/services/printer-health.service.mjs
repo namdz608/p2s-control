@@ -1,21 +1,38 @@
 import { inspectPrinter, printerFaults } from '../models/printer-health.model.mjs';
 
+// Bambu's public catalog does not return an intro for these codes.
+export const knownPrinterFaults = new Map([
+  [
+    '0C0003000002001C',
+    {
+      title: 'HMS · Cục nhựa trên đầu phun',
+      description:
+        'Camera đầu phun nghi ngờ có nhựa vón quanh đầu phun nên máy tạm dừng. Kiểm tra đầu phun. Nếu không có cục nhựa, lau kính camera đầu phun rồi in tiếp.',
+    },
+  ],
+]);
+
 export async function lookupPrinterError(code, request = fetch) {
   if (!/^(?:[0-9A-F]{8}|[0-9A-F]{16})$/.test(code)) return null;
-  const response = await request(`https://e.bambulab.com/query.php?lang=en&e=${code}`, {
-    signal: AbortSignal.timeout(4000),
-    redirect: 'error',
-  });
-  if (!response.ok) return null;
-  const data = await response.json();
-  const group = code.length === 8 ? 'device_error' : 'device_hms';
-  const entries = data?.data?.[group]?.en;
-  const entry = Array.isArray(entries)
-    ? entries.find((item) => item.ecode?.toUpperCase() === code)
-    : null;
-  return data.result === 0 && typeof entry?.intro === 'string' && entry.intro.trim()
-    ? entry.intro.slice(0, 3000)
-    : null;
+  const known = knownPrinterFaults.get(code)?.description || null;
+  try {
+    const response = await request(`https://e.bambulab.com/query.php?lang=en&e=${code}`, {
+      signal: AbortSignal.timeout(4000),
+      redirect: 'error',
+    });
+    if (!response.ok) return known;
+    const data = await response.json();
+    const group = code.length === 8 ? 'device_error' : 'device_hms';
+    const entries = data?.data?.[group]?.en;
+    const entry = Array.isArray(entries)
+      ? entries.find((item) => item.ecode?.toUpperCase() === code)
+      : null;
+    if (data.result === 0 && typeof entry?.intro === 'string' && entry.intro.trim())
+      return entry.intro.slice(0, 3000);
+  } catch {
+    return known;
+  }
+  return known;
 }
 
 export class PrinterHealthService {
@@ -28,11 +45,16 @@ export class PrinterHealthService {
   }
   snapshot() {
     const state = this.printer.snapshot();
-    const faults = printerFaults(state).map((fault) => ({
-      ...fault,
-      description: this.cache.get(fault.code)?.description || fault.description,
-      translated: false,
-    }));
+    const faults = printerFaults(state).map((fault) => {
+      const known = knownPrinterFaults.get(fault.code);
+      return {
+        ...fault,
+        title: known?.title || fault.title,
+        description:
+          this.cache.get(fault.code)?.description || known?.description || fault.description,
+        translated: false,
+      };
+    });
     return { ...inspectPrinter(state, faults), lastCheck: this.lastCheck };
   }
   async resolveFaults() {

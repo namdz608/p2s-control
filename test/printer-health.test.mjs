@@ -148,6 +148,25 @@ test('health exposes individual fault codes, rejects malformed HMS and never cal
   assert.equal(summarize(printer.raw).hms.length, 2);
 });
 
+test('the nozzle-clump HMS code is explained when Bambu has no catalog text', async () => {
+  const { PrinterHealthService, lookupPrinterError } = await import(
+    '../server/services/printer-health.service.mjs'
+  );
+  const { printer } = printerFixture();
+  printer.raw.print.hms = [{ attr: 0x0c000300, code: 0x0002001c }];
+  printer.fieldReports.set('hms', { at: Date.now(), version: 1 });
+  const health = new PrinterHealthService(printer, { lookup: async () => null });
+  const fault = health.snapshot().faults[0];
+  assert.equal(fault.code, '0C0003000002001C');
+  assert.equal(fault.title, 'HMS · Cục nhựa trên đầu phun');
+  assert.match(fault.description, /nhựa vón quanh đầu phun/);
+  const described = await lookupPrinterError('0C0003000002001C', async () => ({
+    ok: true,
+    json: async () => ({ result: 201 }),
+  }));
+  assert.match(described, /nhựa vón quanh đầu phun/);
+});
+
 test('error descriptions are cached and lookup failure preserves the original fault', async () => {
   const { PrinterHealthService } = await import('../server/services/printer-health.service.mjs');
   const { printer } = printerFixture();
