@@ -32,6 +32,7 @@ export class ProjectService {
     this.upload = upload;
     this.storage = null;
     this.queue = new PrintQueueService(this);
+    this.previewTail = Promise.resolve();
   }
 
   list() {
@@ -67,13 +68,22 @@ export class ProjectService {
     return image;
   }
 
-  async previewModel(id, plate) {
+  async previewModel(id, plate, signal) {
     const project = await this.model.get(id);
-    return readPlateModel(
-      this.model.file(project.id, 'gcode.3mf'),
-      getPlateNumber(project, plate),
-      project.plates.length === 1,
+    const number = getPlateNumber(project, plate);
+    const preview = this.previewTail.then(() =>
+      readPlateModel(
+        this.model.file(project.id, 'gcode.3mf'),
+        number,
+        project.plates.length === 1,
+        signal,
+      ),
     );
+    this.previewTail = preview.then(
+      () => {},
+      () => {},
+    );
+    return preview;
   }
 
   async download(id) {

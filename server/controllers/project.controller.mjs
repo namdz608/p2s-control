@@ -31,7 +31,21 @@ export class ProjectController {
   };
 
   previewModel = async (req, res) => {
-    res.json(await this.projects.previewModel(req.params.id, req.query.plate));
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    res.once('close', cancel);
+    try {
+      const preview = await this.projects.previewModel(
+        req.params.id,
+        req.query.plate,
+        controller.signal,
+      );
+      if (!controller.signal.aborted) res.json(preview);
+    } catch (error) {
+      if (!controller.signal.aborted) throw error;
+    } finally {
+      res.off('close', cancel);
+    }
   };
 
   download = async (req, res, next) => {

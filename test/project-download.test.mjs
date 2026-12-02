@@ -193,6 +193,52 @@ test('3D preview loads only the selected plate and preserves component and insta
   assert.equal((await f.request(`${url}?plate=3`)).status, 401);
 });
 
+test('3D preview returns a reduced mesh for a plate with more than 32 MiB of model XML', async (t) => {
+  const f = await fixture(t);
+  const side = 260;
+  const vertices = [];
+  const triangles = [];
+  const padding = ' '.repeat(500);
+  for (let y = 0; y < side; y++) {
+    for (let x = 0; x < side; x++) {
+      vertices.push(`<vertex x="${x}" y="${y}" z="0"${padding}/>`);
+      if (x === side - 1 || y === side - 1) continue;
+      const i = y * side + x;
+      triangles.push(`<triangle v1="${i}" v2="${i + 1}" v3="${i + side}"/>`);
+      triangles.push(`<triangle v1="${i + 1}" v2="${i + side + 1}" v3="${i + side}"/>`);
+    }
+  }
+  const model = `<model><resources><object id="1"><mesh><vertices>${vertices.join('')}</vertices>
+    <triangles>${triangles.join('')}</triangles></mesh></object></resources><build><item objectid="1"/></build></model>`;
+  assert.ok(Buffer.byteLength(model) > 32 * 1024 ** 2);
+  const form = new FormData();
+  form.append(
+    'file',
+    new Blob([await slicedFile(false, { '3D/3dmodel.model': model })]),
+    'dense.gcode.3mf',
+  );
+  const created = await fetch(`${f.origin}/api/v1/projects`, {
+    method: 'POST',
+    headers: { origin: f.origin, cookie: f.cookie },
+    body: form,
+  });
+  assert.equal(created.status, 201);
+  const project = await created.json();
+  const response = await f.request(`/api/v1/projects/${project.id}/model?plate=1`);
+  assert.equal(response.status, 200);
+  const { meshes, instances } = await response.json();
+  assert.equal(instances.length, 1);
+  const { positions, indices } = meshes[0];
+  assert.ok(indices.length > 0 && indices.length < triangles.length * 3);
+  assert.ok(indices.every((index) => index >= 0 && index < positions.length / 3));
+  const x = positions.filter((_, index) => index % 3 === 0);
+  const y = positions.filter((_, index) => index % 3 === 1);
+  assert.deepEqual(
+    [Math.min(...x), Math.max(...x), Math.min(...y), Math.max(...y)],
+    [0, side - 1, 0, side - 1],
+  );
+});
+
 test('uploads disable the P2S start line on every plate and update the checksums', async (t) => {
   const f = await fixture(t);
   const input = await slicedFile(true);

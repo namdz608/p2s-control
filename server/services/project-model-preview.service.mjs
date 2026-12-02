@@ -1,11 +1,15 @@
 import path from 'node:path/posix';
+import { addAbortSignal } from 'node:stream';
 import { XMLParser } from 'fast-xml-parser';
 import yauzl from 'yauzl';
 import { AppError } from '../errors/app-error.mjs';
+import { invalidModel, oversizedModel, parsePreviewModel } from './three-mf-preview.mjs';
 
 const rootModel = '3D/3dmodel.model';
 const plateSettings = 'Metadata/model_settings.config';
-const modelLimit = 32 * 1024 ** 2;
+const modelLimit = 512 * 1024 ** 2;
+const partLimit = 256 * 1024 ** 2;
+const settingsLimit = 1024 ** 2;
 const identity = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
 const array = (value) => (Array.isArray(value) ? value : value ? [value] : []);
 const parser = new XMLParser({
@@ -17,8 +21,6 @@ const parser = new XMLParser({
 });
 
 const unavailable = () => new AppError('Tệp không có mô hình 3D cho plate này.', 404);
-const invalid = () => new AppError('Không đọc được mô hình 3D trong tệp in.', 422);
-const tooLarge = () => new AppError('Mô hình quá lớn để xem 3D trong trình duyệt.', 422);
 
 function modelPath(name, reference) {
   return reference ? path.resolve('/', path.dirname(`/${name}`), reference).slice(1) : name;
@@ -27,7 +29,7 @@ function modelPath(name, reference) {
 function matrix(value) {
   if (value === undefined) return identity;
   const values = String(value).trim().split(/\s+/).map(Number);
-  if (values.length !== 12 || !values.every(Number.isFinite)) throw invalid();
+  if (values.length !== 12 || !values.every(Number.isFinite)) throw invalidModel();
   return values;
 }
 
@@ -67,64 +69,52 @@ function selectItems(build, settings, plate, onlyPlate) {
   });
 }
 
-function geometry(mesh) {
-  const vertices = array(mesh.vertices?.vertex);
-  const faces = array(mesh.triangles?.triangle);
-  if (!vertices.length || !faces.length) throw invalid();
-  const positions = vertices.flatMap((vertex) => [
-    Number(vertex.x),
-    Number(vertex.y),
-    Number(vertex.z),
-  ]);
-  const indices = faces.flatMap((face) => [Number(face.v1), Number(face.v2), Number(face.v3)]);
-  if (
-    !positions.every((value) => Number.isFinite(Math.fround(value))) ||
-    !indices.every((index) => Number.isInteger(index) && index >= 0 && index < vertices.length)
-  )
-    throw invalid();
-  return { positions, indices };
-}
-
-export async function readPlateModel(file, plate, onlyPlate) {
+export async function readPlateModel(file, plate, onlyPlate, signal) {
   let zip;
   try {
+    signal?.throwIfAborted();
     zip = await yauzl.openPromise(file, { autoClose: false });
     const entries = new Map();
     for await (const entry of zip.eachEntry()) {
+      signal?.throwIfAborted();
       if (entry.fileName === plateSettings || /^3D\/.+\.model$/i.test(entry.fileName))
         entries.set(entry.fileName, entry);
     }
 
     let total = 0;
-    async function xml(name) {
+    async function open(name, limit) {
+      signal?.throwIfAborted();
       const entry = entries.get(name);
       if (!entry) return null;
       total += entry.uncompressedSize;
-      if (total > modelLimit) throw tooLarge();
+      if (total > modelLimit || entry.uncompressedSize > limit) throw oversizedModel();
+      const stream = await zip.openReadStreamPromise(entry);
+      return signal ? addAbortSignal(signal, stream) : stream;
+    }
+
+    async function settings() {
+      const stream = await open(plateSettings, settingsLimit);
+      if (!stream) return null;
       const chunks = [];
-      for await (const chunk of await zip.openReadStreamPromise(entry)) chunks.push(chunk);
+      for await (const chunk of stream) chunks.push(chunk);
       const source = Buffer.concat(chunks).toString('utf8');
-      if (/<!DOCTYPE|<!ENTITY/i.test(source)) throw invalid();
-      return parser.parse(source);
+      if (/<!DOCTYPE|<!ENTITY/i.test(source)) throw invalidModel();
+      return parser.parse(source).config;
     }
 
     const documents = new Map();
     async function model(name) {
       if (documents.has(name)) return documents.get(name);
-      const root = (await xml(name))?.model;
-      if (!root) throw invalid();
-      const document = {
-        root,
-        objects: new Map(array(root.resources?.object).map((object) => [object.id, object])),
-      };
+      const stream = await open(name, partLimit);
+      if (!stream) throw invalidModel();
+      const document = await parsePreviewModel(stream);
       documents.set(name, document);
       return document;
     }
 
     if (!entries.has(rootModel)) throw unavailable();
-    const { root } = await model(rootModel);
-    const settings = (await xml(plateSettings))?.config;
-    const items = selectItems(array(root.build?.item), settings, plate, onlyPlate);
+    const { build } = await model(rootModel);
+    const items = selectItems(build, await settings(), plate, onlyPlate);
     const meshes = [];
     const instances = [];
     const meshIds = new Map();
@@ -133,24 +123,25 @@ export async function readPlateModel(file, plate, onlyPlate) {
     let visitedObjects = 0;
 
     async function addObject(name, id, transform) {
-      if (++visitedObjects > 20_000) throw tooLarge();
+      signal?.throwIfAborted();
+      if (++visitedObjects > 20_000) throw oversizedModel();
       const key = `${name}:${id}`;
       if (ancestors.has(key) || ancestors.size >= 32 || !transform.every(Number.isFinite))
-        throw invalid();
+        throw invalidModel();
       const object = (await model(name)).objects.get(id);
-      if (!object) throw invalid();
+      if (!object) throw invalidModel();
       if (object.mesh) {
         if (!meshIds.has(key)) {
           meshIds.set(key, meshes.length);
-          meshes.push(geometry(object.mesh));
+          meshes.push(object.mesh);
         }
         const mesh = meshIds.get(key);
         renderedFaces += meshes[mesh].indices.length / 3;
-        if (instances.length >= 2000 || renderedFaces > 750_000) throw tooLarge();
+        if (instances.length >= 2000 || renderedFaces > 750_000) throw oversizedModel();
         instances.push({ mesh, matrix: transform });
       } else {
         ancestors.add(key);
-        for (const component of array(object.components?.component)) {
+        for (const component of object.components) {
           const target = modelPath(name, component.path);
           await addObject(
             target,
@@ -168,9 +159,16 @@ export async function readPlateModel(file, plate, onlyPlate) {
       await addObject(name, item.objectid, matrix(item.transform));
     }
     if (!instances.length) throw unavailable();
-    return { meshes, instances };
+    return {
+      meshes: meshes.map(({ positions, indices }) => ({
+        positions: Array.from(positions),
+        indices: Array.from(indices),
+      })),
+      instances,
+    };
   } catch (error) {
-    throw error instanceof AppError ? error : invalid();
+    if (signal?.aborted || error instanceof AppError) throw error;
+    throw invalidModel();
   } finally {
     zip?.close();
   }

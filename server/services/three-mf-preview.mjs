@@ -1,0 +1,183 @@
+import { MeshoptSimplifier } from 'meshoptimizer';
+import { SaxesParser } from 'saxes';
+import { AppError } from '../errors/app-error.mjs';
+
+const maxSourceValues = 9_000_000;
+const maxPreviewIndices = 65_000 * 3;
+
+export const invalidModel = () => new AppError('Không đọc được mô hình 3D trong tệp in.', 422);
+export const oversizedModel = () =>
+  new AppError('Mô hình quá lớn để xem 3D trong trình duyệt.', 422);
+
+class Triples {
+  constructor(ArrayType) {
+    this.values = new ArrayType(3072);
+    this.length = 0;
+  }
+
+  push(a, b, c) {
+    const offset = this.length;
+    if (offset + 3 > this.values.length) {
+      if (offset + 3 > maxSourceValues) throw oversizedModel();
+      const expanded = new this.values.constructor(
+        Math.min(this.values.length * 2, maxSourceValues),
+      );
+      expanded.set(this.values);
+      this.values = expanded;
+    }
+    this.values[offset] = a;
+    this.values[offset + 1] = b;
+    this.values[offset + 2] = c;
+    this.length += 3;
+  }
+
+  view() {
+    return this.values.subarray(0, this.length);
+  }
+}
+
+function compactGeometry(positions, indices) {
+  const [remap, used] = MeshoptSimplifier.compactMesh(indices);
+  const compacted = new Float32Array(used * 3);
+  for (let vertex = 0; vertex < remap.length; vertex++) {
+    const target = remap[vertex];
+    if (target >= used) continue;
+    compacted[target * 3] = positions[vertex * 3];
+    compacted[target * 3 + 1] = positions[vertex * 3 + 1];
+    compacted[target * 3 + 2] = positions[vertex * 3 + 2];
+  }
+  return { positions: compacted, indices };
+}
+
+function previewGeometry(positions, indices) {
+  const vertexCount = positions.length / 3;
+  if (!vertexCount || !indices.length || indices.some((index) => index >= vertexCount))
+    throw invalidModel();
+  if (indices.length <= maxPreviewIndices) {
+    return vertexCount > indices.length
+      ? compactGeometry(positions, indices.slice())
+      : { positions: positions.slice(), indices: indices.slice() };
+  }
+
+  // Limit the input to the topology-aware pass, which allocates working memory
+  // per vertex and triangle. The first pass only runs on very dense parts.
+  if (indices.length > maxPreviewIndices * 4) {
+    const [coarse] = MeshoptSimplifier.simplifySloppy(
+      indices,
+      positions,
+      3,
+      null,
+      maxPreviewIndices * 3,
+      1,
+    );
+    if (!coarse.length || coarse.length > maxPreviewIndices * 4) throw oversizedModel();
+    ({ positions, indices } = compactGeometry(positions, coarse));
+  }
+
+  let [reduced] = MeshoptSimplifier.simplify(indices, positions, 3, maxPreviewIndices, 0.01);
+  if (reduced.length > maxPreviewIndices) {
+    [reduced] = MeshoptSimplifier.simplifySloppy(indices, positions, 3, null, maxPreviewIndices, 1);
+  }
+  if (!reduced.length || reduced.length > maxPreviewIndices) throw oversizedModel();
+  return compactGeometry(positions, reduced);
+}
+
+const localName = (name) => name.slice(name.lastIndexOf(':') + 1);
+const reference = (attributes) => ({
+  objectid: attributes.objectid,
+  transform: attributes.transform,
+  path:
+    attributes.path ?? Object.entries(attributes).find(([name]) => localName(name) === 'path')?.[1],
+});
+
+// Keep only typed vertex and index buffers for the current mesh. XML for some
+// 3MF parts is larger than the server can safely hold as a tree of JS objects.
+export async function parsePreviewModel(stream) {
+  await MeshoptSimplifier.ready;
+  const tags = [];
+  const objects = new Map();
+  const build = [];
+  let currentObject;
+  let positions;
+  let indices;
+  let model = false;
+  let storedValues = 0;
+  const parser = new SaxesParser();
+  parser.on('doctype', () => {
+    throw invalidModel();
+  });
+  parser.on('opentag', ({ name: qualified, attributes }) => {
+    const name = localName(qualified);
+    const parent = tags.at(-1);
+    tags.push(name);
+    if (tags.length > 32) throw invalidModel();
+    switch (name) {
+      case 'model':
+        if (tags.length === 1) model = true;
+        break;
+      case 'object':
+        if (parent !== 'resources') break;
+        if (objects.size >= 20_000) throw oversizedModel();
+        currentObject = { components: [] };
+        objects.set(attributes.id, currentObject);
+        break;
+      case 'component':
+        if (currentObject && parent === 'components') {
+          if (currentObject.components.length >= 20_000) throw oversizedModel();
+          currentObject.components.push(reference(attributes));
+        }
+        break;
+      case 'item':
+        if (parent === 'build') {
+          if (build.length >= 20_000) throw oversizedModel();
+          build.push({ ...reference(attributes), printable: attributes.printable });
+        }
+        break;
+      case 'mesh':
+        if (!currentObject || parent !== 'object') break;
+        positions = new Triples(Float32Array);
+        indices = new Triples(Uint32Array);
+        break;
+      case 'vertex': {
+        if (!positions || parent !== 'vertices') break;
+        const x = Math.fround(Number(attributes.x));
+        const y = Math.fround(Number(attributes.y));
+        const z = Math.fround(Number(attributes.z));
+        if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) throw invalidModel();
+        positions.push(x, y, z);
+        break;
+      }
+      case 'triangle': {
+        if (!indices || parent !== 'triangles') break;
+        const a = Number(attributes.v1);
+        const b = Number(attributes.v2);
+        const c = Number(attributes.v3);
+        if (
+          !Number.isInteger(a) ||
+          !Number.isInteger(b) ||
+          !Number.isInteger(c) ||
+          Math.min(a, b, c) < 0 ||
+          Math.max(a, b, c) >= maxSourceValues / 3
+        )
+          throw invalidModel();
+        indices.push(a, b, c);
+        break;
+      }
+    }
+  });
+  parser.on('closetag', () => {
+    const name = tags.pop();
+    if (name === 'mesh' && tags.at(-1) === 'object' && positions) {
+      currentObject.mesh = previewGeometry(positions.view(), indices.view());
+      storedValues += currentObject.mesh.positions.length + currentObject.mesh.indices.length;
+      if (storedValues > maxSourceValues) throw oversizedModel();
+      positions = indices = undefined;
+    }
+    if (name === 'object' && tags.at(-1) === 'resources') currentObject = undefined;
+  });
+
+  for await (const chunk of stream.setEncoding('utf8')) parser.write(chunk);
+  parser.close();
+  if (!model) throw invalidModel();
+  return { build, objects };
+}
