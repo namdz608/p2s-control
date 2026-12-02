@@ -1,12 +1,14 @@
 import {
+  AmbientLight,
   Box3,
   BufferGeometry,
   Color,
+  DirectionalLight,
   DoubleSide,
   Float32BufferAttribute,
   MathUtils,
   Mesh,
-  MeshBasicMaterial,
+  MeshLambertMaterial,
   PerspectiveCamera,
   Scene,
   Sphere,
@@ -25,6 +27,11 @@ export function createProjectViewer(container, model, resetButton) {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   const scene = new Scene();
   scene.background = new Color('#141a20');
+  // Lambert divides diffuse by π. Ambient keeps the filament hue; the key
+  // follows the camera so creases stay visible on the side being viewed.
+  const key = new DirectionalLight(0xffffff, Math.PI * 0.55);
+  const fill = new DirectionalLight(0xffffff, Math.PI * 0.15);
+  scene.add(key, fill, key.target, fill.target, new AmbientLight(0xffffff, Math.PI * 0.45));
 
   const materials = new Map();
   const geometries = model.meshes.map(({ positions, indices }) => {
@@ -38,7 +45,7 @@ export function createProjectViewer(container, model, resetButton) {
     if (!materials.has(color)) {
       // Pure black matches the stage and disappears. A dark charcoal stays readable.
       const displayColor = color === '#000000' ? '#3a4148' : color;
-      materials.set(color, new MeshBasicMaterial({ color: displayColor, side: DoubleSide }));
+      materials.set(color, new MeshLambertMaterial({ color: displayColor, side: DoubleSide }));
     }
     const part = new Mesh(geometries[mesh], materials.get(color));
     part.matrixAutoUpdate = false;
@@ -68,6 +75,14 @@ export function createProjectViewer(container, model, resetButton) {
       center.z + distance * Math.sin(elevation),
     );
     camera.lookAt(center);
+    key.position.copy(camera.position);
+    key.target.position.copy(center);
+    fill.position.set(
+      center.x - (camera.position.y - center.y),
+      center.y + (camera.position.x - center.x),
+      camera.position.z,
+    );
+    fill.target.position.copy(center);
     renderer.render(scene, camera);
   }
 
