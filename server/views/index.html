@@ -934,6 +934,30 @@
         </div>
       </form>
     </dialog>
+    <dialog id="model-dialog" aria-labelledby="model-title">
+      <div class="dialog-heading">
+        <h2 id="model-title">Xem 3D</h2>
+        <button type="button" class="icon-button" data-close="model-dialog" aria-label="Đóng">
+          <svg><use href="#i-close" /></svg>
+        </button>
+      </div>
+      <p id="model-project-name" class="dialog-description"></p>
+      <div class="model-toolbar">
+        <label
+          >Plate
+          <select id="model-plate"></select
+        ></label>
+        <button type="button" class="button secondary" id="model-reset" hidden>
+          Đặt lại góc nhìn
+        </button>
+      </div>
+      <p id="model-status" class="dialog-description" role="status"></p>
+      <div id="model-stage" class="model-stage" hidden></div>
+      <img id="model-image" class="model-image" alt="" hidden />
+      <p id="model-help" class="field-help" hidden>
+        Kéo chuột hoặc dùng phím mũi tên để xoay. Cuộn chuột hoặc dùng phím +/− để thu phóng.
+      </p>
+    </dialog>
     <dialog id="print-dialog">
       <form id="print-form">
         <div class="dialog-heading">

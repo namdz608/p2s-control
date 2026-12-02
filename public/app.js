@@ -64,7 +64,7 @@ const UI = {
 };
 
 async function api(url, options = {}) {
-  const { timeout = 30000, ...rest } = options;
+  const { timeout = 30000, signal, ...rest } = options;
   const headers = { ...rest.headers };
   if (rest.body !== undefined && !(rest.body instanceof FormData)) {
     headers['Content-Type'] = 'application/json';
@@ -74,7 +74,9 @@ async function api(url, options = {}) {
     credentials: 'same-origin',
     ...rest,
     headers,
-    signal: AbortSignal.timeout(timeout),
+    signal: signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(timeout)])
+      : AbortSignal.timeout(timeout),
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -1204,11 +1206,22 @@ function renderLibrary() {
     ? projects
         .map(
           (project) =>
-            `<article class="card project-card" draggable="true" data-drag-project="${project.id}"><div class="project-art"><img src="${API_BASE}/projects/${project.id}/preview" draggable="false" alt="Xem trước ${escape(project.name)}" onerror="this.remove()" />${icon('cube')}</div><h3 title="${escape(project.name)}">${escape(project.name)}</h3><div class="project-meta"><span>${project.plates.length} plate</span><span>${(project.size / 1024 ** 2).toFixed(1)} MB</span><span>${formatUploadedAt(project.addedAt)}</span></div><div class="project-actions"><button class="button secondary project-print" data-project="${project.id}" ${UI.queue.active ? 'disabled' : ''}>${icon('play')} In riêng</button><a class="button secondary" href="${API_BASE}/projects/${project.id}/file">Tải xuống</a><button class="text-button" data-delete="${project.id}">Xóa</button></div><label class="project-folder-select">Chuyển tới thư mục<select data-move-project="${project.id}">${folderOptions(project.folderId || '')}</select></label></article>`,
+            `<article class="card project-card" draggable="true" data-drag-project="${project.id}">
+              <button type="button" class="project-art" data-view-project="${project.id}" aria-label="Xem 3D ${escape(project.name)}">
+                <img src="${API_BASE}/projects/${project.id}/preview" draggable="false" alt="" />${icon('cube')}<span>Xem 3D</span>
+              </button>
+              <h3 title="${escape(project.name)}">${escape(project.name)}</h3><div class="project-meta"><span>${project.plates.length} plate</span><span>${(project.size / 1024 ** 2).toFixed(1)} MB</span><span>${formatUploadedAt(project.addedAt)}</span></div><div class="project-actions"><button class="button secondary project-print" data-project="${project.id}" ${UI.queue.active ? 'disabled' : ''}>${icon('play')} In riêng</button><a class="button secondary" href="${API_BASE}/projects/${project.id}/file">Tải xuống</a><button class="text-button" data-delete="${project.id}">Xóa</button></div><label class="project-folder-select">Chuyển tới thư mục<select data-move-project="${project.id}">${folderOptions(project.folderId || '')}</select></label>
+            </article>`,
         )
         .join('')
     : `<div class="library-empty">${icon('file')}<h3>${current ? 'Thư mục chưa có tệp.' : 'Bản in tiếp theo bắt đầu ở đây.'}</h3><p>Kéo tệp vào thư mục phía trên hoặc chọn thư mục đích rồi bấm Thêm tệp in.</p></div>`;
   renderPrintControls();
+  $$('[data-view-project]').forEach((button) => {
+    button.addEventListener('click', () => openModelPreview(button.dataset.viewProject));
+    const image = button.querySelector('img');
+    image.addEventListener('error', () => image.remove());
+    if (image.complete && !image.naturalWidth) image.remove();
+  });
   $$('.project-print').forEach((button) =>
     button.addEventListener('click', () => openPrint(button.dataset.project)),
   );
@@ -1379,6 +1392,62 @@ function bindPlatePreview(image, project, plate) {
   image.hidden = true;
   image.src = src;
   return request;
+}
+
+let modelProject;
+let modelRequest;
+let disposeModel;
+
+function clearModelPreview() {
+  modelRequest?.abort();
+  disposeModel?.();
+  disposeModel = undefined;
+  $('#model-stage').hidden = true;
+  $('#model-help').hidden = true;
+  $('#model-reset').hidden = true;
+  bindPlatePreview($('#model-image'), null, null);
+}
+
+function openModelPreview(id) {
+  modelProject = UI.projects.find((project) => project.id === id);
+  if (!modelProject) return;
+  $('#model-project-name').textContent = modelProject.name;
+  const select = $('#model-plate');
+  select.replaceChildren(
+    ...modelProject.plates.map(({ number }) => new Option(`Plate ${number}`, number)),
+  );
+  $('#model-dialog').showModal();
+  void loadModelPreview();
+}
+
+async function loadModelPreview() {
+  clearModelPreview();
+  const status = $('#model-status');
+  status.textContent = 'Đang tải mô hình 3D…';
+  status.hidden = false;
+  const plate = $('#model-plate').value;
+  const project = modelProject;
+  const request = (modelRequest = new AbortController());
+  const current = () => !request.signal.aborted && $('#model-dialog').open;
+  const stage = $('#model-stage');
+  try {
+    const model = await api(`/projects/${project.id}/model?plate=${plate}`, {
+      signal: request.signal,
+    });
+    const { createProjectViewer } = await import('/project-viewer.js');
+    if (!current()) return;
+    stage.hidden = false;
+    disposeModel = createProjectViewer(stage, model, $('#model-reset'));
+    status.hidden = true;
+    $('#model-help').hidden = false;
+    $('#model-reset').hidden = false;
+  } catch (error) {
+    if (!current()) return;
+    stage.hidden = true;
+    status.textContent =
+      error instanceof TypeError ? 'Không tải được chế độ xem 3D.' : error.message;
+    bindPlatePreview($('#model-image'), project, plate);
+  }
 }
 function renderJobPreview() {
   const preview = $('#job-preview');
@@ -1749,6 +1818,10 @@ $$('[data-go]').forEach((button) =>
 $$('[data-close]').forEach((button) =>
   button.addEventListener('click', () => $(`#${button.dataset.close}`).close()),
 );
+$('#model-plate').addEventListener('change', loadModelPreview);
+$('#model-dialog').addEventListener('close', () => {
+  if (!$('#model-dialog').open) clearModelPreview();
+});
 $('#heading-action').addEventListener(
   'click',
   action(() => {

@@ -30,6 +30,10 @@ export class ProjectController {
     res.send(image.body);
   };
 
+  previewModel = async (req, res) => {
+    res.json(await this.projects.previewModel(req.params.id, req.query.plate));
+  };
+
   download = async (req, res, next) => {
     const file = await this.projects.download(req.params.id);
     res.download(file.path, file.name, (error) => {

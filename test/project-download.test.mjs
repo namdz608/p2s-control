@@ -10,8 +10,9 @@ import { ConfigStore } from '../server/models/printer-config.model.mjs';
 import { ProjectService } from '../server/services/project.service.mjs';
 import { createApp } from '../server/app.mjs';
 
-async function slicedFile(priming = false) {
+async function slicedFile(priming = false, models = {}) {
   const zip = new yazl.ZipFile();
+  for (const [name, xml] of Object.entries(models)) zip.addBuffer(Buffer.from(xml), name);
   const start = 'G90\r\n  G130 O0 X100 Y-0.2 Z0.6 F4.36 L40 E12 D4\r\n';
   const template = 'G90\n  G130 O0 X100 Y-0.4 Z0.8 F2 L40 E20 D5\n';
   for (const number of priming ? [1, 3] : [1]) {
@@ -35,7 +36,8 @@ async function slicedFile(priming = false) {
       Buffer.from(JSON.stringify({ machine_start_gcode: template, brim_width: '5' })),
       'Metadata/project_settings.config',
     );
-    zip.addBuffer(Buffer.from([0, 255, 10, 128]), '3D/3dmodel.model');
+    if (!models['3D/3dmodel.model'])
+      zip.addBuffer(Buffer.from([0, 255, 10, 128]), '3D/3dmodel.model');
   }
   zip.addBuffer(
     Buffer.from(
@@ -128,6 +130,9 @@ test('authenticated user can download a print file as an attachment named after 
 
   assert.equal((await f.request(`/api/v1/projects/${'0'.repeat(32)}/file`)).status, 404);
   assert.equal((await f.request('/api/v1/projects/%2e%2e%2fsecret/file')).status, 404);
+  const model = await f.request(`/api/v1/projects/${project.id}/model?plate=1`);
+  assert.equal(model.status, 404);
+  assert.deepEqual(await model.json(), { error: 'Tệp không có mô hình 3D cho plate này.' });
 });
 
 test('print file download requires login', async (t) => {
@@ -143,6 +148,49 @@ test('print file download requires login', async (t) => {
   const project = await created.json();
   await f.request('/api/v1/auth/logout', 'POST', {});
   assert.equal((await f.request(`/api/v1/projects/${project.id}/file`)).status, 401);
+});
+
+test('3D preview loads only the selected plate and preserves component and instance transforms', async (t) => {
+  const f = await fixture(t);
+  const contents = await slicedFile(true, {
+    'Metadata/model_settings.config': `<config>
+      <plate><metadata key="plater_id" value="1"/><model_instance>
+        <metadata key="object_id" value="2"/><metadata key="instance_id" value="0"/>
+      </model_instance></plate>
+      <plate><metadata key="plater_id" value="3"/><model_instance>
+        <metadata key="object_id" value="2"/><metadata key="instance_id" value="1"/>
+      </model_instance></plate>
+    </config>`,
+    '3D/3dmodel.model': `<model xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06">
+      <resources><object id="2"><components><component p:path="/3D/Objects/part.model"
+        objectid="1" transform="1 0 0 0 1 0 0 0 1 0 5 0"/></components></object></resources>
+      <build><item objectid="2"/><item objectid="2" transform="0 1 0 -1 0 0 0 0 1 320 40 3"/></build>
+    </model>`,
+    '3D/Objects/part.model': `<model><resources><object id="1"><mesh><vertices>
+      <vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/>
+    </vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object></resources></model>`,
+  });
+  const form = new FormData();
+  form.append('file', new Blob([contents]), 'model.gcode.3mf');
+  const created = await fetch(`${f.origin}/api/v1/projects`, {
+    method: 'POST',
+    headers: { origin: f.origin, cookie: f.cookie },
+    body: form,
+  });
+  assert.equal(created.status, 201);
+  const project = await created.json();
+  const url = `/api/v1/projects/${project.id}/model`;
+  const response = await f.request(`${url}?plate=3`);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    meshes: [{ positions: [0, 0, 0, 1, 0, 0, 0, 1, 0], indices: [0, 1, 2] }],
+    instances: [{ mesh: 0, matrix: [0, 1, 0, -1, 0, 0, 0, 0, 1, 315, 40, 3] }],
+  });
+  const first = await (await f.request(`${url}?plate=1`)).json();
+  assert.deepEqual(first.instances[0].matrix, [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 5, 0]);
+  assert.equal((await f.request(`${url}?plate=2`)).status, 404);
+  await f.request('/api/v1/auth/logout', 'POST', {});
+  assert.equal((await f.request(`${url}?plate=3`)).status, 401);
 });
 
 test('uploads disable the P2S start line on every plate and update the checksums', async (t) => {

@@ -4,9 +4,18 @@ import { AppError } from '../errors/app-error.mjs';
 import { ProjectModel } from '../models/project.model.mjs';
 import { ProjectFolderModel } from '../models/project-folder.model.mjs';
 import { inspectArchive, readPlatePreview } from './project-archive.service.mjs';
+import { readPlateModel } from './project-model-preview.service.mjs';
 import { disablePrimeLine } from './project-prime-line.service.mjs';
 import { buildPrintRequest } from './print-request.service.mjs';
 import { uploadPrinterFile } from './printer-file.service.mjs';
+
+function getPlateNumber(project, plate) {
+  if (typeof plate === 'string' && /^[1-9]\d{0,2}$/.test(plate)) {
+    const number = Number(plate);
+    if (project.plates.some((item) => item.number === number)) return number;
+  }
+  throw new AppError('Plate không có trong tệp in.', 404);
+}
 
 export class ProjectService {
   static async open(directory, printer, config, upload = uploadPrinterFile) {
@@ -51,17 +60,20 @@ export class ProjectService {
 
   async preview(id, plate) {
     const project = await this.model.get(id);
-    let plateNumber;
-    if (plate !== undefined && plate !== '') {
-      if (typeof plate !== 'string' || !/^[1-9]\d{0,2}$/.test(plate))
-        throw new AppError('Plate không có trong tệp in.', 404);
-      plateNumber = Number(plate);
-      if (!project.plates.some((item) => item.number === plateNumber))
-        throw new AppError('Plate không có trong tệp in.', 404);
-    }
+    const plateNumber =
+      plate === undefined || plate === '' ? undefined : getPlateNumber(project, plate);
     const image = await readPlatePreview(this.model.file(project.id, 'gcode.3mf'), plateNumber);
     if (!image) throw new AppError('Tệp không có ảnh xem trước.', 404);
     return image;
+  }
+
+  async previewModel(id, plate) {
+    const project = await this.model.get(id);
+    return readPlateModel(
+      this.model.file(project.id, 'gcode.3mf'),
+      getPlateNumber(project, plate),
+      project.plates.length === 1,
+    );
   }
 
   async download(id) {
