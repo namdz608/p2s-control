@@ -90,6 +90,11 @@ test('HTTP requires authentication, rejects cross-origin writes, validates confi
     );
     assert.equal((await request('/api/state', { headers })).status, 401);
     assert.equal((await request('/.env')).status, 404);
+    assert.equal((await request('/project-viewer.js')).headers.get('cache-control'), 'no-store');
+    assert.equal(
+      (await request('/vendor/three.module.js')).headers.get('cache-control'),
+      'no-store',
+    );
   } finally {
     await new Promise((resolve) => server.close(resolve));
     await rm(dir, { recursive: true, force: true });

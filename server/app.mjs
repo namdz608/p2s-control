@@ -56,7 +56,16 @@ export function createApp({
   app.use('/api/v1', apiV1Routes(context));
   app.use('/api', legacyApiRoutes(context));
   app.use(webRoutes());
-  app.use(express.static(publicDirectory, { dotfiles: 'deny', index: false, maxAge: 0 }));
+  app.use(
+    express.static(publicDirectory, {
+      dotfiles: 'deny',
+      index: false,
+      setHeaders(res) {
+        // max-age=0 is rewritten to a 4 hour browser cache in front of this app.
+        res.setHeader('Cache-Control', 'no-store');
+      },
+    }),
+  );
   app.use(notFound);
   app.use(errorHandler);
   return app;

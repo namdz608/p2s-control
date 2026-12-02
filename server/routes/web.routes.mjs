@@ -7,7 +7,10 @@ export function webRoutes() {
   router.get('/', home);
   for (const asset of ['three.module.js', 'three.core.js']) {
     const file = fileURLToPath(new URL(`../../node_modules/three/build/${asset}`, import.meta.url));
-    router.get(`/vendor/${asset}`, (_req, res) => res.sendFile(file));
+    router.get(`/vendor/${asset}`, (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      res.sendFile(file);
+    });
   }
   return router;
 }
