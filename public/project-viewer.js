@@ -31,7 +31,7 @@ export function createProjectViewer(container, model, resetButton) {
   light.position.set(2, -3, 4);
   scene.add(light, new AmbientLight(0xffffff, 0.9));
 
-  const material = new MeshStandardMaterial({ color: '#8db8ce', roughness: 0.7, side: DoubleSide });
+  const materials = new Map();
   const geometries = model.meshes.map(({ positions, indices }) => {
     const geometry = new BufferGeometry();
     geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
@@ -39,8 +39,16 @@ export function createProjectViewer(container, model, resetButton) {
     geometry.computeVertexNormals();
     return geometry;
   });
-  for (const { mesh, matrix } of model.instances) {
-    const part = new Mesh(geometries[mesh], material);
+  for (const { mesh, matrix, color = '#8db8ce' } of model.instances) {
+    if (!materials.has(color)) {
+      // Keep the surface readable even when the filament swatch is pure black.
+      const displayColor = color === '#000000' ? '#222528' : color;
+      materials.set(
+        color,
+        new MeshStandardMaterial({ color: displayColor, roughness: 0.7, side: DoubleSide }),
+      );
+    }
+    const part = new Mesh(geometries[mesh], materials.get(color));
     part.matrixAutoUpdate = false;
     const [a, b, c, d, e, f, g, h, i, x, y, z] = matrix;
     part.matrix.set(a, d, g, x, b, e, h, y, c, f, i, z, 0, 0, 0, 1);
@@ -176,7 +184,7 @@ export function createProjectViewer(container, model, resetButton) {
     events.abort();
     observer.disconnect();
     for (const geometry of geometries) geometry.dispose();
-    material.dispose();
+    for (const material of materials.values()) material.dispose();
     renderer.dispose();
     canvas.remove();
   };

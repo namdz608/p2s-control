@@ -69,7 +69,7 @@ function selectItems(build, settings, plate, onlyPlate) {
   });
 }
 
-export async function readPlateModel(file, plate, onlyPlate, signal) {
+export async function readPlateModel(file, plate, { onlyPlate, signal, filaments = [] } = {}) {
   let zip;
   try {
     signal?.throwIfAborted();
@@ -114,7 +114,23 @@ export async function readPlateModel(file, plate, onlyPlate, signal) {
 
     if (!entries.has(rootModel)) throw unavailable();
     const { build } = await model(rootModel);
-    const items = selectItems(build, await settings(), plate, onlyPlate);
+    const config = await settings();
+    const items = selectItems(build, config, plate, onlyPlate);
+    const colors = new Map(
+      filaments
+        .filter(({ color }) => /^#[\da-f]{6}$/i.test(color))
+        .map(({ id, color }) => [String(id), color]),
+    );
+    const fallbackColor = colors.size === 1 ? colors.values().next().value : undefined;
+    const assignments = new Map(
+      array(config?.object).map((object) => [
+        object.id,
+        {
+          extruder: metadata(object, 'extruder'),
+          parts: new Map(array(object.part).map((part) => [part.id, metadata(part, 'extruder')])),
+        },
+      ]),
+    );
     const meshes = [];
     const instances = [];
     const meshIds = new Map();
@@ -122,7 +138,7 @@ export async function readPlateModel(file, plate, onlyPlate, signal) {
     let renderedFaces = 0;
     let visitedObjects = 0;
 
-    async function addObject(name, id, transform) {
+    async function addObject(name, id, transform, assignment) {
       signal?.throwIfAborted();
       if (++visitedObjects > 20_000) throw oversizedModel();
       const key = `${name}:${id}`;
@@ -130,15 +146,19 @@ export async function readPlateModel(file, plate, onlyPlate, signal) {
         throw invalidModel();
       const object = (await model(name)).objects.get(id);
       if (!object) throw invalidModel();
-      if (object.mesh) {
+      if (object.meshes) {
         if (!meshIds.has(key)) {
           meshIds.set(key, meshes.length);
-          meshes.push(object.mesh);
+          for (const { geometry } of object.meshes) meshes.push(geometry);
         }
-        const mesh = meshIds.get(key);
-        renderedFaces += meshes[mesh].indices.length / 3;
-        if (instances.length >= 2000 || renderedFaces > 750_000) throw oversizedModel();
-        instances.push({ mesh, matrix: transform });
+        const start = meshIds.get(key);
+        const partColor = colors.get(assignment?.parts.get(id)) ?? colors.get(assignment?.extruder);
+        for (const [index, { filament, geometry }] of object.meshes.entries()) {
+          renderedFaces += geometry.indices.length / 3;
+          if (instances.length >= 2000 || renderedFaces > 750_000) throw oversizedModel();
+          const color = colors.get(String(filament)) ?? partColor ?? fallbackColor;
+          instances.push({ mesh: start + index, matrix: transform, ...(color && { color }) });
+        }
       } else {
         ancestors.add(key);
         for (const component of object.components) {
@@ -147,6 +167,7 @@ export async function readPlateModel(file, plate, onlyPlate, signal) {
             target,
             component.objectid,
             multiply(transform, matrix(component.transform)),
+            assignment,
           );
         }
         ancestors.delete(key);
@@ -156,7 +177,7 @@ export async function readPlateModel(file, plate, onlyPlate, signal) {
     for (const item of items) {
       if (item.printable === '0' || item.printable === 'false') continue;
       const name = modelPath(rootModel, item.path);
-      await addObject(name, item.objectid, matrix(item.transform));
+      await addObject(name, item.objectid, matrix(item.transform), assignments.get(item.objectid));
     }
     if (!instances.length) throw unavailable();
     return {

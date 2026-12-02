@@ -12,7 +12,9 @@ import { createApp } from '../server/app.mjs';
 
 async function slicedFile(priming = false, models = {}) {
   const zip = new yazl.ZipFile();
-  for (const [name, xml] of Object.entries(models)) zip.addBuffer(Buffer.from(xml), name);
+  for (const [name, xml] of Object.entries(models)) {
+    if (name !== 'Metadata/slice_info.config') zip.addBuffer(Buffer.from(xml), name);
+  }
   const start = 'G90\r\n  G130 O0 X100 Y-0.2 Z0.6 F4.36 L40 E12 D4\r\n';
   const template = 'G90\n  G130 O0 X100 Y-0.4 Z0.8 F2 L40 E20 D5\n';
   for (const number of priming ? [1, 3] : [1]) {
@@ -41,7 +43,8 @@ async function slicedFile(priming = false, models = {}) {
   }
   zip.addBuffer(
     Buffer.from(
-      `<config>${(priming ? [1, 3] : [1]).map((number) => `<plate><metadata key="index" value="${number}"/><filament id="1" type="PLA" color="#FFFFFF"/></plate>`).join('')}</config>`,
+      models['Metadata/slice_info.config'] ??
+        `<config>${(priming ? [1, 3] : [1]).map((number) => `<plate><metadata key="index" value="${number}"/><filament id="1" type="PLA" color="#FFFFFF"/></plate>`).join('')}</config>`,
     ),
     'Metadata/slice_info.config',
   );
@@ -184,7 +187,7 @@ test('3D preview loads only the selected plate and preserves component and insta
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), {
     meshes: [{ positions: [0, 0, 0, 1, 0, 0, 0, 1, 0], indices: [0, 1, 2] }],
-    instances: [{ mesh: 0, matrix: [0, 1, 0, -1, 0, 0, 0, 0, 1, 315, 40, 3] }],
+    instances: [{ mesh: 0, matrix: [0, 1, 0, -1, 0, 0, 0, 0, 1, 315, 40, 3], color: '#FFFFFF' }],
   });
   const first = await (await f.request(`${url}?plate=1`)).json();
   assert.deepEqual(first.instances[0].matrix, [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 5, 0]);
@@ -237,6 +240,52 @@ test('3D preview returns a reduced mesh for a plate with more than 32 MiB of mod
     [Math.min(...x), Math.max(...x), Math.min(...y), Math.max(...y)],
     [0, side - 1, 0, side - 1],
   );
+});
+
+test('3D preview restores the object filament, part override and painted faces', async (t) => {
+  const f = await fixture(t);
+  const mesh = (triangles) => `<mesh><vertices><vertex x="0" y="0" z="0"/>
+    <vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/><vertex x="1" y="1" z="0"/>
+    </vertices><triangles>${triangles}</triangles></mesh>`;
+  const contents = await slicedFile(false, {
+    '3D/3dmodel.model': `<model><resources>
+      <object id="1"><components><component objectid="2"/><component objectid="3"/></components></object>
+      <object id="2">${mesh('<triangle v1="0" v2="1" v3="2"/><triangle v1="1" v2="3" v3="2" paint_color="8"/>')}</object>
+      <object id="3">${mesh('<triangle v1="0" v2="1" v3="2"/>')}</object>
+    </resources><build><item objectid="1"/></build></model>`,
+    'Metadata/model_settings.config': `<config><object id="1"><metadata key="extruder" value="1"/>
+      <part id="3" subtype="normal_part"><metadata key="extruder" value="3"/></part>
+    </object></config>`,
+    'Metadata/slice_info.config': `<config><plate><metadata key="index" value="1"/>
+      <filament id="1" color="#000000"/><filament id="2" color="#FF0000"/>
+      <filament id="3" color="#FFFFFF"/></plate></config>`,
+  });
+  const form = new FormData();
+  form.append('file', new Blob([contents]), 'colored.gcode.3mf');
+  const created = await fetch(`${f.origin}/api/v1/projects`, {
+    method: 'POST',
+    headers: { origin: f.origin, cookie: f.cookie },
+    body: form,
+  });
+  assert.equal(created.status, 201);
+  const project = await created.json();
+  const url = `/api/v1/projects/${project.id}/model?plate=1`;
+  const response = await f.request(url);
+  assert.equal(response.status, 200);
+  const original = await response.json();
+  assert.deepEqual(
+    original.instances.map(({ color }) => color),
+    ['#000000', '#FF0000', '#FFFFFF'],
+  );
+
+  assert.equal(response.headers.get('content-encoding'), 'gzip');
+  await rm(f.projects.model.file(project.id, 'gcode.3mf'));
+  const warm = await f.request(url, 'GET', undefined, { 'accept-encoding': 'identity' });
+  assert.equal(warm.status, 200);
+  assert.equal(warm.headers.get('content-encoding'), null);
+  assert.deepEqual(await warm.json(), original);
+  assert.equal((await f.request(`/api/v1/projects/${project.id}`, 'DELETE')).status, 200);
+  assert.equal((await f.request(url)).status, 404);
 });
 
 test('uploads disable the P2S start line on every plate and update the checksums', async (t) => {

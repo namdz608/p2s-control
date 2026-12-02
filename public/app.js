@@ -1430,14 +1430,17 @@ async function loadModelPreview() {
   const request = (modelRequest = new AbortController());
   const current = () => !request.signal.aborted && $('#model-dialog').open;
   const stage = $('#model-stage');
+  const image = $('#model-image');
+  bindPlatePreview(image, project, plate);
   try {
-    const model = await api(`/projects/${project.id}/model?plate=${plate}`, {
-      signal: request.signal,
-    });
-    const { createProjectViewer } = await import('/project-viewer.js');
+    const [model, { createProjectViewer }] = await Promise.all([
+      api(`/projects/${project.id}/model?plate=${plate}`, { signal: request.signal }),
+      import('/project-viewer.js'),
+    ]);
     if (!current()) return;
     stage.hidden = false;
     disposeModel = createProjectViewer(stage, model, $('#model-reset'));
+    bindPlatePreview(image, null, null);
     status.hidden = true;
     $('#model-help').hidden = false;
     $('#model-reset').hidden = false;
@@ -1446,7 +1449,6 @@ async function loadModelPreview() {
     stage.hidden = true;
     status.textContent =
       error instanceof TypeError ? 'Không tải được chế độ xem 3D.' : error.message;
-    bindPlatePreview($('#model-image'), project, plate);
   }
 }
 function renderJobPreview() {

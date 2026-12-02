@@ -90,6 +90,43 @@ const reference = (attributes) => ({
     attributes.path ?? Object.entries(attributes).find(([name]) => localName(name) === 'path')?.[1],
 });
 
+function paintedFilament(code) {
+  if (!code || code.length > 1024) return 0;
+  if (code === '4') return 1;
+  if (code === '8') return 2;
+  const weights = new Map();
+  const leaves = [1];
+  let offset = code.length - 1;
+  while (leaves.length && offset >= 0) {
+    const weight = leaves.pop();
+    const value = Number.parseInt(code[offset--], 16);
+    if (!Number.isInteger(value)) return 0;
+    const splits = value & 3;
+    if (splits) {
+      for (let child = 0; child <= splits; child++) leaves.push(weight / (splits + 1));
+      continue;
+    }
+    let filament = value >> 2;
+    if (filament === 3) {
+      let extra;
+      do {
+        extra = Number.parseInt(code[offset--], 16);
+        if (!Number.isInteger(extra)) return 0;
+        filament += extra;
+      } while (extra === 15 && filament <= 64);
+    }
+    if (filament > 64) return 0;
+    weights.set(filament, (weights.get(filament) ?? 0) + weight);
+  }
+  if (leaves.length || offset !== -1) return 0;
+  let dominant = 0;
+  let largest = 0;
+  for (const [filament, weight] of weights) {
+    if (weight > largest) [dominant, largest] = [filament, weight];
+  }
+  return dominant;
+}
+
 // Keep only typed vertex and index buffers for the current mesh. XML for some
 // 3MF parts is larger than the server can safely hold as a tree of JS objects.
 export async function parsePreviewModel(stream) {
@@ -99,7 +136,8 @@ export async function parsePreviewModel(stream) {
   const build = [];
   let currentObject;
   let positions;
-  let indices;
+  let groups;
+  let triangleCount = 0;
   let model = false;
   let storedValues = 0;
   const parser = new SaxesParser();
@@ -136,7 +174,8 @@ export async function parsePreviewModel(stream) {
       case 'mesh':
         if (!currentObject || parent !== 'object') break;
         positions = new Triples(Float32Array);
-        indices = new Triples(Uint32Array);
+        groups = new Map();
+        triangleCount = 0;
         break;
       case 'vertex': {
         if (!positions || parent !== 'vertices') break;
@@ -148,7 +187,8 @@ export async function parsePreviewModel(stream) {
         break;
       }
       case 'triangle': {
-        if (!indices || parent !== 'triangles') break;
+        if (!groups || parent !== 'triangles') break;
+        if (++triangleCount > maxSourceValues / 3) throw oversizedModel();
         const a = Number(attributes.v1);
         const b = Number(attributes.v2);
         const c = Number(attributes.v3);
@@ -160,6 +200,9 @@ export async function parsePreviewModel(stream) {
           Math.max(a, b, c) >= maxSourceValues / 3
         )
           throw invalidModel();
+        const filament = paintedFilament(attributes.paint_color);
+        let indices = groups.get(filament);
+        if (!indices) groups.set(filament, (indices = new Triples(Uint32Array)));
         indices.push(a, b, c);
         break;
       }
@@ -168,10 +211,15 @@ export async function parsePreviewModel(stream) {
   parser.on('closetag', () => {
     const name = tags.pop();
     if (name === 'mesh' && tags.at(-1) === 'object' && positions) {
-      currentObject.mesh = previewGeometry(positions.view(), indices.view());
-      storedValues += currentObject.mesh.positions.length + currentObject.mesh.indices.length;
-      if (storedValues > maxSourceValues) throw oversizedModel();
-      positions = indices = undefined;
+      if (!triangleCount) throw invalidModel();
+      currentObject.meshes = [];
+      for (const [filament, indices] of groups) {
+        const geometry = previewGeometry(positions.view(), indices.view());
+        storedValues += geometry.positions.length + geometry.indices.length;
+        if (storedValues > maxSourceValues) throw oversizedModel();
+        currentObject.meshes.push({ filament, geometry });
+      }
+      positions = groups = undefined;
     }
     if (name === 'object' && tags.at(-1) === 'resources') currentObject = undefined;
   });

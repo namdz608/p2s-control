@@ -1,5 +1,9 @@
 import { rm } from 'node:fs/promises';
+import { promisify } from 'node:util';
+import { gunzip } from 'node:zlib';
 import { AppError } from '../errors/app-error.mjs';
+
+const decompressPreview = promisify(gunzip);
 
 export class ProjectController {
   constructor(projects) {
@@ -40,7 +44,12 @@ export class ProjectController {
         req.query.plate,
         controller.signal,
       );
-      if (!controller.signal.aborted) res.json(preview);
+      const acceptsGzip = Boolean(req.acceptsEncodings('gzip'));
+      const body = acceptsGzip ? preview : await decompressPreview(preview);
+      if (controller.signal.aborted) return;
+      res.vary('Accept-Encoding').type('json');
+      if (acceptsGzip) res.setHeader('Content-Encoding', 'gzip');
+      res.send(body);
     } catch (error) {
       if (!controller.signal.aborted) throw error;
     } finally {

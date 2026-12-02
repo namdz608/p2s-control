@@ -1,5 +1,7 @@
 import { PrintQueueService } from './print-queue.service.mjs';
 import { randomBytes } from 'node:crypto';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
 import { AppError } from '../errors/app-error.mjs';
 import { ProjectModel } from '../models/project.model.mjs';
 import { ProjectFolderModel } from '../models/project-folder.model.mjs';
@@ -8,6 +10,9 @@ import { readPlateModel } from './project-model-preview.service.mjs';
 import { disablePrimeLine } from './project-prime-line.service.mjs';
 import { buildPrintRequest } from './print-request.service.mjs';
 import { uploadPrinterFile } from './printer-file.service.mjs';
+
+const gzipPreview = promisify(gzip);
+const maxPreviewCacheBytes = 32 * 1024 ** 2;
 
 function getPlateNumber(project, plate) {
   if (typeof plate === 'string' && /^[1-9]\d{0,2}$/.test(plate)) {
@@ -33,6 +38,8 @@ export class ProjectService {
     this.storage = null;
     this.queue = new PrintQueueService(this);
     this.previewTail = Promise.resolve();
+    this.previewCache = new Map();
+    this.previewCacheBytes = 0;
   }
 
   list() {
@@ -71,19 +78,48 @@ export class ProjectService {
   async previewModel(id, plate, signal) {
     const project = await this.model.get(id);
     const number = getPlateNumber(project, plate);
-    const preview = this.previewTail.then(() =>
-      readPlateModel(
-        this.model.file(project.id, 'gcode.3mf'),
-        number,
-        project.plates.length === 1,
+    const key = `${id}:${number}`;
+    const cached = this.cachedPreview(key);
+    if (cached) return cached;
+    const preview = this.previewTail.then(async () => {
+      signal?.throwIfAborted();
+      const cached = this.cachedPreview(key);
+      if (cached) return cached;
+      const model = await readPlateModel(this.model.file(id, 'gcode.3mf'), number, {
+        onlyPlate: project.plates.length === 1,
         signal,
-      ),
-    );
+        filaments: project.plates.find((entry) => entry.number === number).filaments,
+      });
+      const compressed = await gzipPreview(JSON.stringify(model), { level: 1 });
+      await this.model.get(id);
+      if (compressed.length <= maxPreviewCacheBytes) {
+        while (this.previewCacheBytes + compressed.length > maxPreviewCacheBytes) {
+          this.deleteCachedPreview(this.previewCache.keys().next().value);
+        }
+        this.previewCache.set(key, compressed);
+        this.previewCacheBytes += compressed.length;
+      }
+      return compressed;
+    });
     this.previewTail = preview.then(
       () => {},
       () => {},
     );
     return preview;
+  }
+
+  cachedPreview(key) {
+    const cached = this.previewCache.get(key);
+    if (cached) {
+      this.previewCache.delete(key);
+      this.previewCache.set(key, cached);
+    }
+    return cached;
+  }
+
+  deleteCachedPreview(key) {
+    this.previewCacheBytes -= this.previewCache.get(key).length;
+    this.previewCache.delete(key);
   }
 
   async download(id) {
@@ -123,6 +159,9 @@ export class ProjectService {
       usb = copy.reason;
     }
     await this.model.remove(id);
+    for (const key of this.previewCache.keys()) {
+      if (key.startsWith(`${id}:`)) this.deleteCachedPreview(key);
+    }
     return { ok: true, usb };
   }
 
