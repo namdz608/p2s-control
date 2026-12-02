@@ -22,6 +22,7 @@ test('the page prevents stale HTML and versions scripts and styles by asset cont
   const html = await response.text();
   assert.match(html.match(/<script[^>]+src="([^"]+)"/)[1], /^\/app\.js\?v=[a-f0-9]{16}$/);
   assert.match(html.match(/href="(\/style\.css[^"]+)"/)[1], /^\/style\.css\?v=[a-f0-9]{16}$/);
+  assert.match(html.match(/<meta name="viewer-version" content="([^"]+)"/)[1], /^[a-f0-9]{16}$/);
   assert.equal(response.headers.get('cache-control'), 'no-store');
 });
 
@@ -39,8 +40,10 @@ test('a release changes only the URLs of assets whose contents changed', async (
   );
   const script = path.join(directory, 'public', 'app.js');
   const style = path.join(directory, 'public', 'style.css');
+  const viewer = path.join(directory, 'public', 'project-viewer.js');
   await writeFile(script, 'console.log("original");');
   await writeFile(style, 'body { color: black; }');
+  await writeFile(viewer, 'export function createProjectViewer() {}');
   const renderRelease = async (release) => {
     const { home: handler } = await import(`${pathToFileURL(controller).href}?release=${release}`);
     const origin = await serve(t, handler);
@@ -48,6 +51,7 @@ test('a release changes only the URLs of assets whose contents changed', async (
     return {
       script: html.match(/<script[^>]+src="([^"]+)"/)[1],
       style: html.match(/href="(\/style\.css[^"]+)"/)[1],
+      viewer: html.match(/<meta name="viewer-version" content="([^"]+)"/)[1],
     };
   };
   const original = await renderRelease('original');
@@ -63,4 +67,10 @@ test('a release changes only the URLs of assets whose contents changed', async (
   const newStyle = await renderRelease('new-style');
   assert.equal(newStyle.script, newScript.script);
   assert.notEqual(newStyle.style, newScript.style);
+  assert.equal(newStyle.viewer, original.viewer);
+  await writeFile(viewer, 'export function createProjectViewer() { return 1; }');
+  const newViewer = await renderRelease('new-viewer');
+  assert.notEqual(newViewer.viewer, original.viewer);
+  assert.equal(newViewer.script, newStyle.script);
+  assert.equal(newViewer.style, newStyle.style);
 });

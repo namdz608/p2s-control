@@ -1435,7 +1435,9 @@ async function loadModelPreview() {
   try {
     const [model, { createProjectViewer }] = await Promise.all([
       api(`/projects/${project.id}/model?plate=${plate}`, { signal: request.signal }),
-      import('/project-viewer.js'),
+      import(
+        `/project-viewer.js?v=${document.querySelector('meta[name="viewer-version"]')?.content || ''}`
+      ),
     ]);
     if (!current()) return;
     stage.hidden = false;

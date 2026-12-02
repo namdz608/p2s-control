@@ -27,9 +27,11 @@ export function createProjectViewer(container, model, resetButton) {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   const scene = new Scene();
   scene.background = new Color('#141a20');
-  const light = new DirectionalLight(0xffffff, 2.4);
-  light.position.set(2, -3, 4);
-  scene.add(light, new AmbientLight(0xffffff, 0.9));
+  // MeshStandardMaterial divides diffuse by π. Keep the viewed side near the
+  // filament swatch: ambient holds the color in shadow, the key follows the camera.
+  const key = new DirectionalLight(0xffffff, Math.PI * 0.32);
+  const fill = new DirectionalLight(0xffffff, Math.PI * 0.1);
+  scene.add(key, fill, key.target, fill.target, new AmbientLight(0xffffff, Math.PI * 0.62));
 
   const materials = new Map();
   const geometries = model.meshes.map(({ positions, indices }) => {
@@ -41,11 +43,16 @@ export function createProjectViewer(container, model, resetButton) {
   });
   for (const { mesh, matrix, color = '#8db8ce' } of model.instances) {
     if (!materials.has(color)) {
-      // Keep the surface readable even when the filament swatch is pure black.
-      const displayColor = color === '#000000' ? '#222528' : color;
+      // Pure black matches the stage and disappears. A dark charcoal stays readable.
+      const displayColor = color === '#000000' ? '#3a4148' : color;
       materials.set(
         color,
-        new MeshStandardMaterial({ color: displayColor, roughness: 0.7, side: DoubleSide }),
+        new MeshStandardMaterial({
+          color: displayColor,
+          roughness: 1,
+          metalness: 0,
+          side: DoubleSide,
+        }),
       );
     }
     const part = new Mesh(geometries[mesh], materials.get(color));
@@ -76,6 +83,14 @@ export function createProjectViewer(container, model, resetButton) {
       center.z + distance * Math.sin(elevation),
     );
     camera.lookAt(center);
+    key.position.copy(camera.position);
+    key.target.position.copy(center);
+    fill.position.set(
+      center.x - (camera.position.y - center.y),
+      center.y + (camera.position.x - center.x),
+      camera.position.z,
+    );
+    fill.target.position.copy(center);
     renderer.render(scene, camera);
   }
 
