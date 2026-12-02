@@ -15,5 +15,7 @@ const html = readFileSync(new URL('../views/index.html', import.meta.url), 'utf8
 
 export function home(_req, res) {
   res.setHeader('Cache-Control', 'no-store');
+  // Drop the previously cached uncolored /project-viewer.js (it was stored for 4 hours).
+  res.setHeader('Clear-Site-Data', '"cache"');
   res.type('html').send(html);
 }

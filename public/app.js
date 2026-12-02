@@ -1440,6 +1440,13 @@ async function loadModelPreview() {
       ),
     ]);
     if (!current()) return;
+    const plateInfo = project.plates.find((item) => String(item.number) === String(plate));
+    const onlyColor = plateInfo?.filaments?.length === 1 ? plateInfo.filaments[0].color : null;
+    if (onlyColor) {
+      for (const instance of model.instances || []) {
+        if (!instance.color) instance.color = onlyColor;
+      }
+    }
     stage.hidden = false;
     disposeModel = createProjectViewer(stage, model, $('#model-reset'));
     bindPlatePreview(image, null, null);

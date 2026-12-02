@@ -24,6 +24,7 @@ test('the page prevents stale HTML and versions scripts and styles by asset cont
   assert.match(html.match(/href="(\/style\.css[^"]+)"/)[1], /^\/style\.css\?v=[a-f0-9]{16}$/);
   assert.match(html.match(/<meta name="viewer-version" content="([^"]+)"/)[1], /^[a-f0-9]{16}$/);
   assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal(response.headers.get('clear-site-data'), '"cache"');
 });
 
 test('a release changes only the URLs of assets whose contents changed', async (t) => {
