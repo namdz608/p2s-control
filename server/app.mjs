@@ -27,7 +27,7 @@ export function createApp({
   secureCookies = false,
   publicOrigin = '',
 }) {
-  const auth = new AuthService(password, config.key);
+  const auth = new AuthService(password, config.key, config.directory);
   const settings = new PrinterConfigService(config, printer, camera, timelapse);
   const context = {
     auth,

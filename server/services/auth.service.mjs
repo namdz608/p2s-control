@@ -1,9 +1,10 @@
+import path from 'node:path';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { AppError } from '../errors/app-error.mjs';
 import { SessionModel, SESSION_TTL_SECONDS } from '../models/session.model.mjs';
 
 export class AuthService {
-  constructor(password, key) {
+  constructor(password, key, directory = '') {
     if (
       typeof password !== 'string' ||
       password.length < 8 ||
@@ -13,7 +14,7 @@ export class AuthService {
     }
     this.salt = randomBytes(16);
     this.hash = scryptSync(password, this.salt, 32);
-    this.sessions = new SessionModel(key);
+    this.sessions = new SessionModel(key, directory ? path.join(directory, 'sessions.json') : '');
     this.attempts = new Map();
   }
 
