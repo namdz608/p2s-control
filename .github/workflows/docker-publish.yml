@@ -61,6 +61,22 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+  # Docker Hub Personal không có retention policy. Xóa tag cũ sau khi GitOps
+  # đã trỏ cụm vào image mới, giữ 3 digest mới nhất (latest nằm cùng digest với SHA mới).
+  prune:
+    if: github.ref == 'refs/heads/main'
+    needs: gitops
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Delete Docker Hub tags beyond the three newest images
+        env:
+          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+          DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+        run: python3 .github/scripts/prune-docker-tags.py brucewayne2610/p2s-control 3
+
   # Sau khi push image: cập nhật image.tag trong namdz608/helm-chart
   # (chart p2s-control) để Argo CD deploy đúng SHA — giống laravel-ticket.
   gitops:
