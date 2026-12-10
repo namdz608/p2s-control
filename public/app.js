@@ -1208,15 +1208,21 @@ function renderLibrary() {
         .map(
           (project) =>
             `<article class="card project-card" draggable="true" data-drag-project="${project.id}">
-              <button type="button" class="project-art" data-view-project="${project.id}" aria-label="Xem 3D ${escape(project.name)}">
-                ${icon('cube')}<span>Xem 3D</span>
-              </button>
+              <div class="project-art">
+                <img src="${API_BASE}/projects/${project.id}/preview" loading="lazy" decoding="async" draggable="false" alt="" />
+                ${icon('cube')}
+                <button type="button" class="button secondary project-view-action" data-view-project="${project.id}" aria-label="Xem 3D ${escape(project.name)}">Xem 3D</button>
+              </div>
               <h3 title="${escape(project.name)}">${escape(project.name)}</h3><div class="project-meta"><span>${project.plates.length} plate</span><span>${(project.size / 1024 ** 2).toFixed(1)} MB</span><span>${formatUploadedAt(project.addedAt)}</span></div><div class="project-actions"><button class="button secondary project-print" data-project="${project.id}" ${UI.queue.active ? 'disabled' : ''}>${icon('play')} In riêng</button><a class="button secondary" href="${API_BASE}/projects/${project.id}/file">Tải xuống</a><button class="text-button" data-delete="${project.id}">Xóa</button></div><label class="project-folder-select">Chuyển tới thư mục<select data-move-project="${project.id}">${folderOptions(project.folderId || '')}</select></label>
             </article>`,
         )
         .join('')
     : `<div class="library-empty">${icon('file')}<h3>${current ? 'Thư mục chưa có tệp.' : 'Bản in tiếp theo bắt đầu ở đây.'}</h3><p>Kéo tệp vào thư mục phía trên hoặc chọn thư mục đích rồi bấm Thêm tệp in.</p></div>`;
   renderPrintControls();
+  $$('.project-art img').forEach((image) => {
+    image.addEventListener('error', () => image.remove(), { once: true });
+    if (image.complete && !image.naturalWidth) image.remove();
+  });
   $$('[data-view-project]').forEach((button) =>
     button.addEventListener('click', () => openModelPreview(button.dataset.viewProject)),
   );

@@ -455,12 +455,15 @@ test('manual selection summary identifies an unconfigured A4 and asks to check t
   assert.match(text, /PLA/);
 });
 
-test('the library launches the interactive preview directly', async () => {
+test('a file shows one cover and a separate button for the interactive preview', async () => {
   const f = await ui();
   await vm.runInContext('loadProjects()', f.context);
   const cards = f.node('#projects-list').innerHTML;
-  assert.match(cards, /data-view-project="a"/);
-  assert.doesNotMatch(cards, /<img\b/, 'the preview action should show a model instead of a cover');
+  const art = cards.match(/<div class="project-art">([\s\S]*?)<\/div>/)?.[1] ?? '';
+  assert.match(art, /<img src="\/api\/v1\/projects\/a\/preview"[^>]*loading="lazy"/);
+  assert.equal((art.match(/<img\b/g) ?? []).length, 1);
+  assert.match(art, /<button[^>]*data-view-project="a"[^>]*>Xem 3D<\/button>/);
+  assert.doesNotMatch(art, /<canvas\b/);
   const html = await readFile(new URL('../server/views/index.html', import.meta.url), 'utf8');
   assert.match(html, /id="model-front"/);
   assert.match(html, /id="model-rear"/);
