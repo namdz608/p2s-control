@@ -145,6 +145,7 @@ async function showApp() {
   $('#auth-view').hidden = true;
   $('#app-view').hidden = false;
   await Promise.all([loadState(), loadProjects()]);
+  openLinkedModelPreview(window.location.search);
   clearInterval(UI.timer);
   UI.timer = setInterval(() => {
     if (!document.hidden) loadState().catch(() => {});
@@ -1208,7 +1209,7 @@ function renderLibrary() {
           (project) =>
             `<article class="card project-card" draggable="true" data-drag-project="${project.id}">
               <button type="button" class="project-art" data-view-project="${project.id}" aria-label="Xem 3D ${escape(project.name)}">
-                <img src="${API_BASE}/projects/${project.id}/preview" draggable="false" alt="" />${icon('cube')}<span>Xem 3D</span>
+                ${icon('cube')}<span>Xem 3D</span>
               </button>
               <h3 title="${escape(project.name)}">${escape(project.name)}</h3><div class="project-meta"><span>${project.plates.length} plate</span><span>${(project.size / 1024 ** 2).toFixed(1)} MB</span><span>${formatUploadedAt(project.addedAt)}</span></div><div class="project-actions"><button class="button secondary project-print" data-project="${project.id}" ${UI.queue.active ? 'disabled' : ''}>${icon('play')} In riêng</button><a class="button secondary" href="${API_BASE}/projects/${project.id}/file">Tải xuống</a><button class="text-button" data-delete="${project.id}">Xóa</button></div><label class="project-folder-select">Chuyển tới thư mục<select data-move-project="${project.id}">${folderOptions(project.folderId || '')}</select></label>
             </article>`,
@@ -1216,12 +1217,9 @@ function renderLibrary() {
         .join('')
     : `<div class="library-empty">${icon('file')}<h3>${current ? 'Thư mục chưa có tệp.' : 'Bản in tiếp theo bắt đầu ở đây.'}</h3><p>Kéo tệp vào thư mục phía trên hoặc chọn thư mục đích rồi bấm Thêm tệp in.</p></div>`;
   renderPrintControls();
-  $$('[data-view-project]').forEach((button) => {
-    button.addEventListener('click', () => openModelPreview(button.dataset.viewProject));
-    const image = button.querySelector('img');
-    image.addEventListener('error', () => image.remove());
-    if (image.complete && !image.naturalWidth) image.remove();
-  });
+  $$('[data-view-project]').forEach((button) =>
+    button.addEventListener('click', () => openModelPreview(button.dataset.viewProject)),
+  );
   $$('.project-print').forEach((button) =>
     button.addEventListener('click', () => openPrint(button.dataset.project)),
   );
@@ -1396,7 +1394,21 @@ function bindPlatePreview(image, project, plate) {
 
 let modelProject;
 let modelRequest;
+let modelOptions;
 let disposeModel;
+
+function openLinkedModelPreview(search) {
+  const params = new URLSearchParams(search);
+  const project = UI.projects.find(({ id }) => id === params.get('project'));
+  if (!project?.plates.length) return;
+  openLibraryFolder(project.folderId || '');
+  switchPage('files');
+  openModelPreview(project.id, {
+    plate: params.get('plate'),
+    view: params.get('view') === 'rear' ? 'rear' : 'front',
+    closeup: params.get('closeup') === '1',
+  });
+}
 
 function clearModelPreview() {
   modelRequest?.abort();
@@ -1404,18 +1416,21 @@ function clearModelPreview() {
   disposeModel = undefined;
   $('#model-stage').hidden = true;
   $('#model-help').hidden = true;
-  $('#model-reset').hidden = true;
-  bindPlatePreview($('#model-image'), null, null);
+  $('#model-controls').hidden = true;
 }
 
-function openModelPreview(id) {
+function openModelPreview(id, options = {}) {
   modelProject = UI.projects.find((project) => project.id === id);
-  if (!modelProject) return;
+  if (!modelProject?.plates.length) return;
+  modelOptions = options;
   $('#model-project-name').textContent = modelProject.name;
   const select = $('#model-plate');
   select.replaceChildren(
     ...modelProject.plates.map(({ number }) => new Option(`Plate ${number}`, number)),
   );
+  if (modelProject.plates.some(({ number }) => String(number) === options.plate)) {
+    select.value = options.plate;
+  }
   $('#model-dialog').showModal();
   void loadModelPreview();
 }
@@ -1430,8 +1445,6 @@ async function loadModelPreview() {
   const request = (modelRequest = new AbortController());
   const current = () => !request.signal.aborted && $('#model-dialog').open;
   const stage = $('#model-stage');
-  const image = $('#model-image');
-  bindPlatePreview(image, project, plate);
   try {
     const [model, { createProjectViewer }] = await Promise.all([
       api(`/projects/${project.id}/model?plate=${plate}`, { signal: request.signal }),
@@ -1448,11 +1461,21 @@ async function loadModelPreview() {
       }
     }
     stage.hidden = false;
-    disposeModel = createProjectViewer(stage, model, $('#model-reset'));
-    bindPlatePreview(image, null, null);
+    disposeModel = createProjectViewer(
+      stage,
+      model,
+      {
+        front: $('#model-front'),
+        rear: $('#model-rear'),
+        closeup: $('#model-closeup'),
+        angle: $('#model-angle'),
+        reset: $('#model-reset'),
+      },
+      modelOptions,
+    );
     status.hidden = true;
     $('#model-help').hidden = false;
-    $('#model-reset').hidden = false;
+    $('#model-controls').hidden = false;
   } catch (error) {
     if (!current()) return;
     stage.hidden = true;

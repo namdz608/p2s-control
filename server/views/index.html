@@ -948,16 +948,28 @@
           >Plate
           <select id="model-plate"></select
         ></label>
-        <button type="button" class="button secondary" id="model-reset" hidden>
-          Đặt lại góc nhìn
-        </button>
+      </div>
+      <div id="model-controls" class="model-controls" hidden>
+        <div class="model-views" role="group" aria-label="Góc nhìn">
+          <button type="button" class="button secondary" id="model-front" aria-pressed="false">
+            Mặt trước
+          </button>
+          <button type="button" class="button secondary" id="model-rear" aria-pressed="false">
+            Mặt sau
+          </button>
+          <button type="button" class="button secondary" id="model-closeup" aria-pressed="false">
+            Cận cảnh
+          </button>
+          <button type="button" class="button secondary" id="model-reset">Đặt lại</button>
+        </div>
+        <label class="model-angle"
+          >Xoay ngang
+          <input id="model-angle" type="range" min="0" max="359" step="1" value="0" />
+        </label>
       </div>
       <p id="model-status" class="dialog-description" role="status"></p>
       <div id="model-stage" class="model-stage" hidden></div>
-      <img id="model-image" class="model-image" alt="" hidden />
-      <p id="model-help" class="field-help" hidden>
-        Kéo chuột hoặc dùng phím mũi tên để xoay. Cuộn chuột hoặc dùng phím +/− để thu phóng.
-      </p>
+      <p id="model-help" class="field-help" hidden>Kéo trực tiếp trên mô hình để xoay.</p>
     </dialog>
     <dialog id="print-dialog">
       <form id="print-form">

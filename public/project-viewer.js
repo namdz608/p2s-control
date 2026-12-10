@@ -9,22 +9,159 @@ import {
   MathUtils,
   Mesh,
   MeshLambertMaterial,
-  PerspectiveCamera,
+  OrthographicCamera,
   Scene,
   Sphere,
+  Vector3,
   WebGLRenderer,
 } from '/vendor/three.module.js';
 
-export function createProjectViewer(container, model, resetButton) {
+function canvasRenderer(canvas) {
+  const context = canvas.getContext('2d', { alpha: false });
+  if (!context) throw new Error('Trình duyệt không hỗ trợ hiển thị 3D.');
+  let pixelRatio = 1;
+  let meshes;
+  let faces;
+  const point = new Vector3();
+  return {
+    setPixelRatio(ratio) {
+      pixelRatio = Math.min(ratio, 1.5);
+    },
+    setSize(width, height) {
+      canvas.width = Math.round(width * pixelRatio);
+      canvas.height = Math.round(height * pixelRatio);
+    },
+    render(scene, camera) {
+      if (!meshes) {
+        meshes = [];
+        faces = [];
+        scene.traverse((object) => {
+          if (!object.isMesh) return;
+          const positions = object.geometry.attributes.position;
+          const indices = object.geometry.index.array;
+          const vertices = new Float32Array(positions.count * 3);
+          const projected = new Float32Array(vertices.length);
+          const color = object.material.color.getHex();
+          const channels = [color >> 16, (color >> 8) & 255, color & 255];
+          const palette = Array.from(
+            { length: 65 },
+            (_, index) =>
+              `rgb(${channels.map((value) => Math.min(255, Math.round(value * (0.5 + index / 112)))).join(',')})`,
+          );
+          const mesh = { vertices, projected, palette };
+          for (let i = 0; i < positions.count; i++) {
+            point.fromBufferAttribute(positions, i).applyMatrix4(object.matrixWorld);
+            vertices.set([point.x, point.y, point.z], i * 3);
+          }
+          for (let i = 0; i < indices.length; i += 3) {
+            faces.push({
+              mesh,
+              a: indices[i] * 3,
+              b: indices[i + 1] * 3,
+              c: indices[i + 2] * 3,
+              depth: 0,
+              shade: 0,
+            });
+          }
+          meshes.push(mesh);
+        });
+      }
+      camera.updateMatrixWorld();
+      const width = canvas.width;
+      const height = canvas.height;
+      const depthScale = ((camera.far - camera.near) * height) / (2 * (camera.top - camera.bottom));
+      for (const { vertices, projected } of meshes) {
+        for (let i = 0; i < vertices.length; i += 3) {
+          point.fromArray(vertices, i).project(camera);
+          projected[i] = (point.x + 1) * width * 0.5;
+          projected[i + 1] = (1 - point.y) * height * 0.5;
+          projected[i + 2] = point.z * depthScale;
+        }
+      }
+      const visible = [];
+      for (const face of faces) {
+        const {
+          mesh: { projected: p },
+          a,
+          b,
+          c,
+        } = face;
+        if (
+          Math.min(p[a], p[b], p[c]) > width ||
+          Math.max(p[a], p[b], p[c]) < 0 ||
+          Math.min(p[a + 1], p[b + 1], p[c + 1]) > height ||
+          Math.max(p[a + 1], p[b + 1], p[c + 1]) < 0
+        )
+          continue;
+        const ax = p[b] - p[a],
+          ay = p[a + 1] - p[b + 1],
+          az = p[b + 2] - p[a + 2];
+        const bx = p[c] - p[a],
+          by = p[a + 1] - p[c + 1],
+          bz = p[c + 2] - p[a + 2];
+        const nz = ax * by - ay * bx;
+        if (nz <= 0) continue;
+        const nx = ay * bz - az * by,
+          ny = az * bx - ax * bz;
+        const magnitude = Math.hypot(nx, ny, nz);
+        face.depth = p[a + 2] + p[b + 2] + p[c + 2];
+        face.shade = Math.round(
+          64 * MathUtils.clamp((-0.36 * nx + 0.42 * ny + 0.83 * nz) / magnitude, 0, 1),
+        );
+        visible.push(face);
+      }
+      visible.sort((a, b) => b.depth - a.depth);
+      context.fillStyle = '#141a20';
+      context.fillRect(0, 0, width, height);
+      context.lineWidth = 0.7;
+      context.lineJoin = 'round';
+      for (const {
+        mesh: { projected: p, palette },
+        a,
+        b,
+        c,
+        shade,
+      } of visible) {
+        context.beginPath();
+        context.moveTo(p[a], p[a + 1]);
+        context.lineTo(p[b], p[b + 1]);
+        context.lineTo(p[c], p[c + 1]);
+        context.closePath();
+        context.fillStyle = palette[shade];
+        context.strokeStyle = palette[shade];
+        context.fill();
+        context.stroke();
+      }
+    },
+    dispose() {
+      meshes = undefined;
+      faces = undefined;
+    },
+  };
+}
+
+function createRenderer() {
   const canvas = document.createElement('canvas');
+  try {
+    const context = canvas.getContext('webgl2', { antialias: true });
+    if (context) {
+      canvas.dataset.renderer = 'webgl';
+      return { canvas, renderer: new WebGLRenderer({ canvas, context }) };
+    }
+  } catch {
+    // Keep rotation available if WebGL is disabled or cannot initialize.
+  }
+  const fallback = document.createElement('canvas');
+  fallback.dataset.renderer = 'canvas';
+  return { canvas: fallback, renderer: canvasRenderer(fallback) };
+}
+
+export function createProjectViewer(container, model, controls, options = {}) {
+  const { canvas, renderer } = createRenderer();
   canvas.tabIndex = 0;
   canvas.setAttribute('aria-label', 'Mô hình 3D của plate');
   canvas.setAttribute('aria-describedby', 'model-help');
-  const context = canvas.getContext('webgl2', { antialias: true });
-  if (!context) throw new Error('Trình duyệt không hỗ trợ hiển thị 3D.');
-
-  const renderer = new WebGLRenderer({ canvas, context });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   const scene = new Scene();
   scene.background = new Color('#141a20');
   // Lambert divides diffuse by π. Ambient keeps the filament hue; the key
@@ -55,59 +192,92 @@ export function createProjectViewer(container, model, resetButton) {
   }
 
   scene.updateMatrixWorld(true);
-  const { center, radius } = new Box3().setFromObject(scene).getBoundingSphere(new Sphere());
+  const bounds = new Box3().setFromObject(scene);
+  const { center, radius } = bounds.getBoundingSphere(new Sphere());
+  const half = bounds.getSize(new Vector3()).multiplyScalar(0.5);
   const size = Math.max(radius, 0.01);
-  const camera = new PerspectiveCamera(40, 1, size / 400, size * 240);
+  const radial = Math.hypot(half.x, half.y);
+  const target = new Vector3();
+  const camera = new OrthographicCamera(-1, 1, 1, -1, size / 400, size * 8);
   camera.up.set(0, 0, 1);
-  let azimuth = -Math.PI / 3;
-  let elevation = Math.PI / 5;
+  let azimuth = options.view === 'rear' ? Math.PI / 2 : -Math.PI / 2;
+  let elevation = Math.PI / 12;
   let zoom = 1;
+  let closeup = Boolean(options.closeup);
+  let aspect = 1;
+  let frame = 0;
   let pointer;
 
   function render() {
-    const vertical = MathUtils.degToRad(camera.fov / 2);
-    const horizontal = Math.atan(Math.tan(vertical) * camera.aspect);
-    const distance = (1.12 * size * zoom) / Math.sin(Math.min(vertical, horizontal));
+    frame = 0;
+    target.copy(center);
+    if (closeup) target.z += half.z * 0.52;
+    const vertical = half.z * Math.cos(elevation) + radial * Math.abs(Math.sin(elevation));
+    const extent = Math.max(vertical, radial / aspect, 0.01) * 1.12 * zoom * (closeup ? 0.61 : 1);
+    camera.left = -extent * aspect;
+    camera.right = extent * aspect;
+    camera.top = extent;
+    camera.bottom = -extent;
+    camera.updateProjectionMatrix();
+    const distance = size * 3;
     const plane = distance * Math.cos(elevation);
     camera.position.set(
-      center.x + plane * Math.cos(azimuth),
-      center.y + plane * Math.sin(azimuth),
-      center.z + distance * Math.sin(elevation),
+      target.x + plane * Math.cos(azimuth),
+      target.y + plane * Math.sin(azimuth),
+      target.z + distance * Math.sin(elevation),
     );
-    camera.lookAt(center);
+    camera.lookAt(target);
     key.position.copy(camera.position);
-    key.target.position.copy(center);
+    key.target.position.copy(target);
     fill.position.set(
-      center.x - (camera.position.y - center.y),
-      center.y + (camera.position.x - center.x),
+      target.x - (camera.position.y - target.y),
+      target.y + (camera.position.x - target.x),
       camera.position.z,
     );
-    fill.target.position.copy(center);
+    fill.target.position.copy(target);
     renderer.render(scene, camera);
+  }
+
+  function update() {
+    const angle = MathUtils.euclideanModulo(
+      Math.round(MathUtils.radToDeg(azimuth + Math.PI / 2)),
+      360,
+    );
+    controls.angle.value = angle;
+    controls.angle.setAttribute('aria-valuetext', `${angle} độ`);
+    controls.front.setAttribute('aria-pressed', String(angle === 0));
+    controls.rear.setAttribute('aria-pressed', String(angle === 180));
+    controls.closeup.setAttribute('aria-pressed', String(closeup));
+    controls.closeup.textContent = closeup ? 'Toàn thân' : 'Cận cảnh';
+    if (!frame) frame = requestAnimationFrame(render);
   }
 
   function resize() {
     const { clientWidth, clientHeight } = container;
     if (!clientWidth || !clientHeight) return;
-    camera.aspect = clientWidth / clientHeight;
-    camera.updateProjectionMatrix();
+    aspect = clientWidth / clientHeight;
     renderer.setSize(clientWidth, clientHeight, false);
-    render();
+    update();
   }
 
   function rotate(x, y) {
     azimuth -= x * 0.008;
     elevation = MathUtils.clamp(elevation + y * 0.008, -1.55, 1.55);
-    render();
+    update();
   }
 
   function magnify(direction) {
     zoom = MathUtils.clamp(zoom * Math.pow(1.12, direction), 0.3, 5);
-    render();
+    update();
+  }
+
+  function setAngle(angle) {
+    azimuth = MathUtils.degToRad(angle - 90);
+    update();
   }
 
   const events = new AbortController();
-  const options = { signal: events.signal };
+  const listener = { signal: events.signal };
   canvas.addEventListener(
     'pointerdown',
     (event) => {
@@ -115,7 +285,7 @@ export function createProjectViewer(container, model, resetButton) {
       pointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
       canvas.setPointerCapture(pointer.id);
     },
-    options,
+    listener,
   );
   canvas.addEventListener(
     'pointermove',
@@ -125,14 +295,14 @@ export function createProjectViewer(container, model, resetButton) {
       pointer.x = event.clientX;
       pointer.y = event.clientY;
     },
-    options,
+    listener,
   );
   canvas.addEventListener(
     'lostpointercapture',
     () => {
       pointer = undefined;
     },
-    options,
+    listener,
   );
   canvas.addEventListener(
     'wheel',
@@ -140,7 +310,7 @@ export function createProjectViewer(container, model, resetButton) {
       event.preventDefault();
       magnify(Math.sign(event.deltaY));
     },
-    { ...options, passive: false },
+    { ...listener, passive: false },
   );
   canvas.addEventListener(
     'keydown',
@@ -170,17 +340,30 @@ export function createProjectViewer(container, model, resetButton) {
       }
       event.preventDefault();
     },
-    options,
+    listener,
   );
-  resetButton.addEventListener(
+  controls.front.addEventListener('click', () => setAngle(0), listener);
+  controls.rear.addEventListener('click', () => setAngle(180), listener);
+  controls.angle.addEventListener('input', () => setAngle(Number(controls.angle.value)), listener);
+  controls.closeup.addEventListener(
     'click',
     () => {
-      azimuth = -Math.PI / 3;
-      elevation = Math.PI / 5;
+      closeup = !closeup;
       zoom = 1;
-      render();
+      update();
     },
-    options,
+    listener,
+  );
+  controls.reset.addEventListener(
+    'click',
+    () => {
+      azimuth = -Math.PI / 2;
+      elevation = Math.PI / 12;
+      zoom = 1;
+      closeup = false;
+      update();
+    },
+    listener,
   );
 
   container.append(canvas);
@@ -190,6 +373,7 @@ export function createProjectViewer(container, model, resetButton) {
   return () => {
     events.abort();
     observer.disconnect();
+    cancelAnimationFrame(frame);
     for (const geometry of geometries) geometry.dispose();
     for (const material of materials.values()) material.dispose();
     renderer.dispose();

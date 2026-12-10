@@ -27,16 +27,41 @@ dialog{background:#1a1f23;color:var(--text);border:1px solid #39424a;border-radi
 .usb-crumbs{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 12px;font-size:11px;color:var(--muted)}.usb-crumbs button{background:none;border:0;padding:0;color:var(--orange);font-size:11px}.usb-list{display:flex;flex-direction:column;gap:8px;margin-bottom:22px}.usb-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px}.usb-row h3{font-size:13px;font-weight:500;overflow-wrap:anywhere}.usb-row .field-help{margin:4px 0 0}.usb-row>.text-button,.usb-row-actions{flex-shrink:0}.usb-row-actions{display:flex;align-items:center;gap:16px}.usb-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 12px}.usb-actions .checkbox-label{width:auto;margin:0}.usb-select{flex:0 0 auto;min-width:0;align-items:flex-start;gap:10px;margin:0}.usb-select input,.usb-actions input{width:auto;flex:0 0 auto}.usb-row>.usb-select-copy{flex:1;min-width:0}.usb-play{display:block;width:100%;background:none;border:0;padding:0;color:inherit;font-size:13px;font-weight:500;text-align:left;overflow-wrap:anywhere}.usb-play:hover{color:var(--orange)}.usb-capacity{margin:10px 0 0;font-size:13px;font-weight:500}.usb-empty{padding:22px;text-align:center;color:var(--muted);font-size:12px}@media(max-width:600px){.usb-row{align-items:flex-start;flex-direction:column}.usb-row>.text-button{margin-left:0}.usb-actions{align-items:flex-start}}
 .filament-change-card{margin-bottom:20px}.filament-change-card .card-top{gap:12px;flex-wrap:wrap}.filament-change-card .field-help{margin-top:5px}.filament-change-actions{flex-wrap:wrap}.filament-card-actions{display:flex;gap:8px;flex-wrap:wrap}#filament-purge-camera{margin-top:14px}#filament-camera-preview{margin:10px 0 0}
 
-button.project-art{width:calc(100% + 6px);padding:0;cursor:pointer}
-button.project-art span{position:absolute;right:9px;bottom:9px;padding:6px 9px;border:1px solid #5b626a;border-radius:5px;background:#151a20eb;color:var(--text);font-size:11px;font-weight:600}
-button.project-art:hover span,button.project-art:focus-visible span{border-color:var(--orange);color:var(--orange)}
-#model-dialog{width:min(760px,calc(100% - 30px))}
+button.project-art {
+  position: static;
+  width: 100%;
+  height: auto;
+  min-height: 52px;
+  margin: 0 0 14px;
+  padding: 12px;
+  aspect-ratio: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  cursor: pointer;
+  font-weight: 650;
+}
+button.project-art svg { width: 19px; height: 19px; }
+button.project-art:hover,
+button.project-art:focus-visible { border-color: var(--orange); color: var(--orange); }
+#model-dialog {
+  width: min(760px, calc(100% - 30px));
+  max-height: calc(100svh - 26px);
+  padding: 20px;
+}
 #model-project-name{margin:8px 0 15px;overflow-wrap:anywhere}
 .model-toolbar{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:12px;margin-bottom:12px}
-.model-toolbar select{min-width:105px}
-.model-stage,.model-image{width:100%;height:clamp(220px,55svh,520px);border:1px solid var(--line);border-radius:8px;background:#141a20;overflow:hidden}
-.model-image{display:block;object-fit:contain}
+#model-dialog .model-toolbar label { display: flex; align-items: center; gap: 9px; }
+.model-toolbar select { min-width: 105px; }
+.model-stage{width:100%;height:clamp(220px,44svh,520px);border:1px solid var(--line);border-radius:8px;background:#141a20;overflow:hidden}
 .model-stage canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
 .model-stage canvas:active{cursor:grabbing}
 .model-stage canvas:focus-visible{outline:2px solid var(--orange);outline-offset:-2px}
 #model-help{margin-top:10px;line-height:1.5}
+
+.model-controls { display: grid; gap: 10px; margin-bottom: 12px; }
+.model-views { display: flex; flex-wrap: wrap; gap: 7px; }
+.model-views .button[aria-pressed="true"] { border-color: var(--orange); color: var(--orange); }
+#model-dialog .model-angle { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 12px; }
+.model-angle input { min-width: 0; flex: 1; padding: 0; accent-color: var(--orange); }

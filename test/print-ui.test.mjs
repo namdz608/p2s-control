@@ -454,3 +454,39 @@ test('manual selection summary identifies an unconfigured A4 and asks to check t
   assert.match(text, /chưa khai báo/i);
   assert.match(text, /PLA/);
 });
+
+test('the library launches the interactive preview directly', async () => {
+  const f = await ui();
+  await vm.runInContext('loadProjects()', f.context);
+  const cards = f.node('#projects-list').innerHTML;
+  assert.match(cards, /data-view-project="a"/);
+  assert.doesNotMatch(cards, /<img\b/, 'the preview action should show a model instead of a cover');
+  const html = await readFile(new URL('../server/views/index.html', import.meta.url), 'utf8');
+  assert.match(html, /id="model-front"/);
+  assert.match(html, /id="model-rear"/);
+  assert.match(html, /id="model-closeup"/);
+  assert.match(html, /id="model-angle"[^>]+type="range"/);
+  assert.doesNotMatch(html, /id="model-image"/);
+});
+
+test('a saved view opens the requested plate and angle after resolving the library file', async () => {
+  const f = await ui();
+  f.context.URLSearchParams = URLSearchParams;
+  vm.runInContext(
+    `
+    calls = [];
+    UI.projects = [{ id: 'a', name: 'Part', folderId: 'folder-a', plates: [{ number: 1 }, { number: 2 }] }];
+    openModelPreview = (id, options) => calls.push([id, options]);
+    switchPage = (page) => { UI.page = page };
+    openLibraryFolder = (id) => { UI.folderId = id };
+    openLinkedModelPreview('?project=missing&plate=2&view=rear');
+    openLinkedModelPreview('?project=a&plate=2&view=rear&closeup=1');
+    `,
+    f.context,
+  );
+  assert.deepEqual(JSON.parse(JSON.stringify(f.context.calls)), [
+    ['a', { plate: '2', view: 'rear', closeup: true }],
+  ]);
+  assert.equal(vm.runInContext('UI.page', f.context), 'files');
+  assert.equal(vm.runInContext('UI.folderId', f.context), 'folder-a');
+});
