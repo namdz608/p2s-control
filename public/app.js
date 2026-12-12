@@ -1428,7 +1428,7 @@ function clearModelPreview() {
 function openModelPreview(id, options = {}) {
   modelProject = UI.projects.find((project) => project.id === id);
   if (!modelProject?.plates.length) return;
-  modelOptions = options;
+  modelOptions = { ...modelProject.previewView, ...options };
   $('#model-project-name').textContent = modelProject.name;
   const select = $('#model-plate');
   select.replaceChildren(

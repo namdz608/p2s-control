@@ -10,6 +10,12 @@ const plateSettings = 'Metadata/model_settings.config';
 const modelLimit = 512 * 1024 ** 2;
 const partLimit = 256 * 1024 ** 2;
 const settingsLimit = 1024 ** 2;
+const slicerOnlyParts = new Set([
+  'support_enforcer',
+  'support_blocker',
+  'negative_part',
+  'modifier',
+]);
 const identity = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
 const array = (value) => (Array.isArray(value) ? value : value ? [value] : []);
 const parser = new XMLParser({
@@ -127,7 +133,7 @@ export async function readPlateModel(file, plate, { onlyPlate, signal, filaments
         object.id,
         {
           extruder: metadata(object, 'extruder'),
-          parts: new Map(array(object.part).map((part) => [part.id, metadata(part, 'extruder')])),
+          parts: new Map(array(object.part).map((part) => [part.id, part])),
         },
       ]),
     );
@@ -140,6 +146,8 @@ export async function readPlateModel(file, plate, { onlyPlate, signal, filaments
 
     async function addObject(name, id, transform, assignment) {
       signal?.throwIfAborted();
+      const part = assignment?.parts.get(id);
+      if (slicerOnlyParts.has(part?.subtype)) return;
       if (++visitedObjects > 20_000) throw oversizedModel();
       const key = `${name}:${id}`;
       if (ancestors.has(key) || ancestors.size >= 32 || !transform.every(Number.isFinite))
@@ -152,7 +160,8 @@ export async function readPlateModel(file, plate, { onlyPlate, signal, filaments
           for (const { geometry } of object.meshes) meshes.push(geometry);
         }
         const start = meshIds.get(key);
-        const partColor = colors.get(assignment?.parts.get(id)) ?? colors.get(assignment?.extruder);
+        const partColor =
+          colors.get(metadata(part, 'extruder')) ?? colors.get(assignment?.extruder);
         for (const [index, { filament, geometry }] of object.meshes.entries()) {
           renderedFaces += geometry.indices.length / 3;
           if (instances.length >= 2000 || renderedFaces > 750_000) throw oversizedModel();

@@ -242,19 +242,24 @@ test('3D preview returns a reduced mesh for a plate with more than 32 MiB of mod
   );
 });
 
-test('3D preview restores the object filament, part override and painted faces', async (t) => {
+test('3D preview hides slicer guides and preserves object, part and painted filament colors', async (t) => {
   const f = await fixture(t);
   const mesh = (triangles) => `<mesh><vertices><vertex x="0" y="0" z="0"/>
     <vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/><vertex x="1" y="1" z="0"/>
     </vertices><triangles>${triangles}</triangles></mesh>`;
   const contents = await slicedFile(false, {
     '3D/3dmodel.model': `<model><resources>
-      <object id="1"><components><component objectid="2"/><component objectid="3"/></components></object>
+      <object id="1"><components><component objectid="2"/><component objectid="3"/><component objectid="4"/><component objectid="5"/><component objectid="6"/><component objectid="7"/></components></object>
       <object id="2">${mesh('<triangle v1="0" v2="1" v3="2"/><triangle v1="1" v2="3" v3="2" paint_color="8"/>')}</object>
       <object id="3">${mesh('<triangle v1="0" v2="1" v3="2"/>')}</object>
+      ${[4, 5, 6, 7].map((id) => `<object id="${id}">${mesh('<triangle v1="0" v2="1" v3="2"/>')}</object>`).join('')}
     </resources><build><item objectid="1"/></build></model>`,
     'Metadata/model_settings.config': `<config><object id="1"><metadata key="extruder" value="1"/>
       <part id="3" subtype="normal_part"><metadata key="extruder" value="3"/></part>
+      <part id="4" subtype="support_enforcer"/>
+      <part id="5" subtype="support_blocker"/>
+      <part id="6" subtype="negative_part"/>
+      <part id="7" subtype="modifier"/>
     </object></config>`,
     'Metadata/slice_info.config': `<config><plate><metadata key="index" value="1"/>
       <filament id="1" color="#000000"/><filament id="2" color="#FF0000"/>
@@ -273,6 +278,7 @@ test('3D preview restores the object filament, part override and painted faces',
   const response = await f.request(url);
   assert.equal(response.status, 200);
   const original = await response.json();
+  assert.equal(original.meshes.length, 3);
   assert.deepEqual(
     original.instances.map(({ color }) => color),
     ['#000000', '#FF0000', '#FFFFFF'],

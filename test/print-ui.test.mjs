@@ -493,3 +493,31 @@ test('a saved view opens the requested plate and angle after resolving the libra
   assert.equal(vm.runInContext('UI.page', f.context), 'files');
   assert.equal(vm.runInContext('UI.folderId', f.context), 'folder-a');
 });
+
+test('opening a preview applies the saved front angle, tilt and lettering contrast for that file', async () => {
+  const f = await ui();
+  f.context.Option = class {};
+  f.node('#model-plate').replaceChildren = () => {};
+  f.node('#model-dialog').showModal = () => {};
+  const options = vm.runInContext(
+    `UI.projects = [
+      {
+        id: 'a',
+        name: 'Hensley',
+        plates: [{ number: 1 }],
+        previewView: { frontAngle: 135, tilt: 21, bodyShade: 0.82 },
+      },
+      { id: 'b', name: 'Figure', plates: [{ number: 1 }] },
+    ];
+    loadModelPreview = async () => {};
+    openModelPreview('a', { view: 'rear' });
+    const hensley = modelOptions;
+    openModelPreview('b');
+    JSON.stringify([hensley, modelOptions]);`,
+    f.context,
+  );
+  assert.deepEqual(JSON.parse(options), [
+    { frontAngle: 135, tilt: 21, bodyShade: 0.82, view: 'rear' },
+    {},
+  ]);
+});

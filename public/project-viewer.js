@@ -175,16 +175,25 @@ export function createProjectViewer(container, model, controls, options = {}) {
     const geometry = new BufferGeometry();
     geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
     geometry.setIndex(indices);
-    geometry.computeVertexNormals();
     return geometry;
   });
-  for (const { mesh, matrix, color = '#8db8ce' } of model.instances) {
-    if (!materials.has(color)) {
+  for (const [index, { mesh, matrix, color = '#8db8ce' }] of model.instances.entries()) {
+    // The per-file contrast setting distinguishes details that use the same filament as the body.
+    const shade =
+      index === 0 && Number.isFinite(options.bodyShade)
+        ? MathUtils.clamp(options.bodyShade, 0.5, 1)
+        : 1;
+    const materialKey = `${color}:${shade}`;
+    if (!materials.has(materialKey)) {
       // Pure black matches the stage and disappears. A dark charcoal stays readable.
-      const displayColor = color === '#000000' ? '#3a4148' : color;
-      materials.set(color, new MeshLambertMaterial({ color: displayColor, side: DoubleSide }));
+      const displayColor = new Color(color === '#000000' ? '#3a4148' : color);
+      if (shade < 1) displayColor.convertLinearToSRGB().multiplyScalar(shade).convertSRGBToLinear();
+      materials.set(
+        materialKey,
+        new MeshLambertMaterial({ color: displayColor, side: DoubleSide, flatShading: true }),
+      );
     }
-    const part = new Mesh(geometries[mesh], materials.get(color));
+    const part = new Mesh(geometries[mesh], materials.get(materialKey));
     part.matrixAutoUpdate = false;
     const [a, b, c, d, e, f, g, h, i, x, y, z] = matrix;
     part.matrix.set(a, d, g, x, b, e, h, y, c, f, i, z, 0, 0, 0, 1);
@@ -200,8 +209,14 @@ export function createProjectViewer(container, model, controls, options = {}) {
   const target = new Vector3();
   const camera = new OrthographicCamera(-1, 1, 1, -1, size / 400, size * 8);
   camera.up.set(0, 0, 1);
-  let azimuth = options.view === 'rear' ? Math.PI / 2 : -Math.PI / 2;
-  let elevation = Math.PI / 12;
+  const frontAzimuth = MathUtils.degToRad(
+    Number.isFinite(options.frontAngle) ? options.frontAngle : -90,
+  );
+  const frontElevation = MathUtils.degToRad(
+    Number.isFinite(options.tilt) ? MathUtils.clamp(options.tilt, -80, 80) : 15,
+  );
+  let azimuth = frontAzimuth + (options.view === 'rear' ? Math.PI : 0);
+  let elevation = frontElevation;
   let zoom = 1;
   let closeup = Boolean(options.closeup);
   let aspect = 1;
@@ -240,7 +255,7 @@ export function createProjectViewer(container, model, controls, options = {}) {
 
   function update() {
     const angle = MathUtils.euclideanModulo(
-      Math.round(MathUtils.radToDeg(azimuth + Math.PI / 2)),
+      Math.round(MathUtils.radToDeg(azimuth - frontAzimuth)),
       360,
     );
     controls.angle.value = angle;
@@ -272,7 +287,7 @@ export function createProjectViewer(container, model, controls, options = {}) {
   }
 
   function setAngle(angle) {
-    azimuth = MathUtils.degToRad(angle - 90);
+    azimuth = frontAzimuth + MathUtils.degToRad(angle);
     update();
   }
 
@@ -357,8 +372,8 @@ export function createProjectViewer(container, model, controls, options = {}) {
   controls.reset.addEventListener(
     'click',
     () => {
-      azimuth = -Math.PI / 2;
-      elevation = Math.PI / 12;
+      azimuth = frontAzimuth;
+      elevation = frontElevation;
       zoom = 1;
       closeup = false;
       update();
