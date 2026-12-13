@@ -15,6 +15,7 @@ const slicerOnlyParts = new Set([
   'support_blocker',
   'negative_part',
   'modifier',
+  'modifier_part',
 ]);
 const identity = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
 const array = (value) => (Array.isArray(value) ? value : value ? [value] : []);
