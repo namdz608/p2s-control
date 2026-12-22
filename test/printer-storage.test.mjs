@@ -516,10 +516,15 @@ test('usb select boxes delete only the chosen files and skip a file the printer 
   assert.match(videos, /data-usb-play="%2Ftimelapse%2Fvideo_2026-11-07_23-59-28\.mp4"/);
   assert.match(videos, />Xem</);
   assert.match(videos, /Bấm để xem/);
+  assert.match(
+    videos,
+    /href="\/api\/v1\/printer\/storage\/video\?path=%2Ftimelapse%2Fvideo_2026-11-07_23-59-28\.mp4&amp;download=1">Tải MP4/,
+  );
   assert.doesNotMatch(videos, /data-usb-play="%2Fa\.gcode\.3mf"/);
+  assert.doesNotMatch(videos, /path=%2Fa\.gcode\.3mf&amp;download=1/);
 });
 
-test('usb video route requires login and plays an mp4 range inline', async () => {
+test('usb video route requires login, plays ranges inline and downloads the complete mp4', async () => {
   const directory = await mkdtemp(path.join(tmpdir(), 'p2s-usb-video-'));
   const config = await ConfigStore.open(directory);
   const body = Buffer.from('01234567');
@@ -527,7 +532,7 @@ test('usb video route requires login and plays an mp4 range inline', async () =>
     openVideo: async (filePath) => {
       if (!String(filePath).toLowerCase().endsWith('.mp4'))
         throw new AppError('Chỉ mở được tệp video MP4.', 400);
-      return { path: filePath, name: 'video_2026-11-07_23-59-28.mp4', size: body.length };
+      return { path: filePath, name: 'Bản in & #1.mp4', size: body.length };
     },
     writeVideo: async (_filePath, destination, start, length) => {
       destination.end(body.subarray(start, start + length));
@@ -549,11 +554,10 @@ test('usb video route requires login and plays an mp4 range inline', async () =>
   }).listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
+  const videoUrl = `${origin}/api/v1/printer/storage/video?path=%2Ftimelapse%2FB%E1%BA%A3n%20in%20%26%20%231.mp4`;
   try {
-    assert.equal(
-      (await fetch(`${origin}/api/v1/printer/storage/video?path=%2Ftimelapse%2Fvideo.mp4`)).status,
-      401,
-    );
+    assert.equal((await fetch(videoUrl)).status, 401);
+    assert.equal((await fetch(`${videoUrl}&download=1`)).status, 401);
     const login = await fetch(`${origin}/api/v1/auth/login`, {
       method: 'POST',
       headers: { origin, 'content-type': 'application/json' },
@@ -564,16 +568,21 @@ test('usb video route requires login and plays an mp4 range inline', async () =>
       headers,
     });
     assert.equal(denied.status, 400);
-    const video = await fetch(
-      `${origin}/api/v1/printer/storage/video?path=%2Ftimelapse%2Fvideo.mp4`,
-      { headers: { ...headers, range: 'bytes=0-3' } },
-    );
+    const video = await fetch(videoUrl, { headers: { ...headers, range: 'bytes=0-3' } });
     assert.equal(video.status, 206);
     assert.equal(video.headers.get('content-type'), 'video/mp4');
     assert.equal(video.headers.get('cache-control'), 'private');
     assert.equal(video.headers.get('accept-ranges'), 'bytes');
     assert.match(video.headers.get('content-disposition'), /^inline;/);
     assert.equal(await video.text(), '0123');
+
+    const download = await fetch(`${videoUrl}&download=1`, { headers });
+    assert.equal(download.status, 200);
+    assert.equal(download.headers.get('content-type'), 'video/mp4');
+    const disposition = download.headers.get('content-disposition');
+    assert.match(disposition, /^attachment;/);
+    assert.equal(decodeURIComponent(disposition.split("filename*=UTF-8''")[1]), 'Bản in & #1.mp4');
+    assert.deepEqual(Buffer.from(await download.arrayBuffer()), body);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     await rm(directory, { recursive: true, force: true });

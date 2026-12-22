@@ -521,9 +521,13 @@ function renderTimelapse() {
     '<section class="card timelapse-empty">Chưa có bản ghi. Timelapse đầu tiên sẽ xuất hiện tại đây.</section>';
   if ($('#timelapse-list').innerHTML !== html) $('#timelapse-list').innerHTML = html;
 }
+function videoDownloadUrl(url) {
+  return `${url}${url.includes('?') ? '&' : '?'}download=1`;
+}
 function openVideo(title, url) {
   const video = $('#timelapse-player');
   $('#timelapse-player-title').textContent = title || 'Video';
+  $('#timelapse-player-download').href = videoDownloadUrl(url);
   video.pause();
   video.src = url;
   video.load();
@@ -608,6 +612,9 @@ function renderUsbCapacity() {
   $('#usb-capacity').textContent =
     `Còn ${usbBytes(space.freeBytes)} / ${usbBytes(space.totalBytes)}.`;
 }
+function usbVideoUrl(filePath) {
+  return `${API_BASE}/printer/storage/video?path=${encodeURIComponent(filePath)}`;
+}
 function renderUsb() {
   const data = UI.usb;
   renderUsbCapacity();
@@ -671,6 +678,9 @@ function renderUsb() {
           const watch = videoFile
             ? `<button type="button" class="text-button" data-usb-play="${encoded}">Xem</button>`
             : '';
+          const download = videoFile
+            ? `<a class="text-button" href="${escape(videoDownloadUrl(usbVideoUrl(entry.path)))}">Tải MP4</a>`
+            : '';
           const remove =
             entry.type === 'file'
               ? `<button type="button" class="text-button" data-usb-delete="${encoded}" ${locked || UI.usbBusy ? 'disabled' : ''}>Xóa</button>`
@@ -683,7 +693,7 @@ function renderUsb() {
             entry.type === 'file'
               ? `<label class="checkbox-label usb-select"><input type="checkbox" data-usb-select="${encoded}" aria-label="Chọn ${escape(entry.label || entry.name)}" ${checked ? 'checked' : ''} ${selectableEntry && !UI.usbBusy ? '' : 'disabled'} /></label><div class="usb-select-copy">${title}</div>`
               : `<div>${title}</div>`;
-          return `<article class="card usb-row">${body}<span class="usb-row-actions">${watch}${remove}</span></article>`;
+          return `<article class="card usb-row">${body}<span class="usb-row-actions">${watch}${download}${remove}</span></article>`;
         })
         .join('')
     : '<section class="card usb-empty">Thư mục này không có tệp.</section>';
@@ -2111,6 +2121,7 @@ $('#timelapse-list').addEventListener(
 );
 $('#timelapse-player-dialog').addEventListener('close', () => {
   const video = $('#timelapse-player');
+  $('#timelapse-player-download').removeAttribute('href');
   video.pause();
   video.removeAttribute('src');
   video.load();
@@ -2152,10 +2163,7 @@ $('#usb-list').addEventListener(
     if (play) {
       const filePath = decodeURIComponent(play.dataset.usbPlay);
       const entry = UI.usb.entries.find((item) => item.path === filePath);
-      openVideo(
-        entry?.label || entry?.name || 'Video USB',
-        `${API_BASE}/printer/storage/video?path=${encodeURIComponent(filePath)}`,
-      );
+      openVideo(entry?.label || entry?.name || 'Video USB', usbVideoUrl(filePath));
       return;
     }
     const open = event.target.closest('[data-usb-open]');

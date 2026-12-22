@@ -83,11 +83,15 @@ export class PrinterController {
     try {
       const file = await this.storage.openVideo(req.query.path);
       const range = parseByteRange(req.headers.range, file.size);
-      const safeName = file.name.replace(/[^A-Za-z0-9._-]/g, '_');
+      if (req.query.download === '1') {
+        res.attachment(file.name);
+      } else {
+        const safeName = file.name.replace(/[^A-Za-z0-9._-]/g, '_');
+        res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
+      }
       res.setHeader('Content-Type', 'video/mp4');
       res.setHeader('Accept-Ranges', 'bytes');
       res.setHeader('Cache-Control', 'private');
-      res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
       if (range?.invalid) {
         res.status(416).setHeader('Content-Range', `bytes */${file.size}`).end();
         return;
