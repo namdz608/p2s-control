@@ -136,8 +136,8 @@ Khi hiệu chuẩn đang hoạt động, in riêng/hàng đợi/đổi cấu hì
 ```
 
 - `plate` lấy từ metadata, không mặc định luôn là plate 1.
-- Với AMS, `mapping` phải dài bằng `filamentCount` của dự án. Vị trí không dùng là `-1`; giá trị khay là `ams_id * 4 + slot_id`. Vật liệu khay phải khớp loại filament được slice.
-- `mappingMode: "manual"` dùng đúng khay đã chọn, không khóa theo hậu tố tên tệp hoặc màu metadata. Khay có trong dữ liệu AMS nhưng chưa khai báo loại nhựa vẫn được chọn thủ công; giao diện nhắc kiểm tra cuộn đã nạp đúng loại nhựa đã slice. Nếu máy có khai báo loại nhựa, loại đó vẫn phải khớp. `"auto"` hoặc bỏ trường này yêu cầu khay đã khai báo vật liệu và giữ kiểm tra màu trước khi gửi. Khay không có trong dữ liệu AMS luôn bị từ chối. Hàng đợi tiếp tục chọn khay tự động.
+- Với AMS, `mapping` phải dài bằng `filamentCount` của dự án. Vị trí không dùng là `-1` và giá trị khay là `ams_id * 4 + slot_id`.
+- `mappingMode: "manual"` dùng đúng khay đã chọn từ dữ liệu AMS, kể cả khi màu hoặc loại nhựa đã khai báo khác trong tệp hoặc khay chưa khai báo vật liệu. Giao diện nhắc kiểm tra cuộn thực tế trước khi gửi in. `"auto"` hoặc bỏ trường này yêu cầu đúng loại nhựa và kiểm tra màu trước khi gửi. Khay không có trong dữ liệu AMS luôn bị từ chối. Hàng đợi tiếp tục chọn khay tự động.
 - Với cuộn ngoài, `useAms: false`; chỉ chấp nhận plate một vật liệu.
 - `confirmed: true` xác nhận tệp đã slice đúng P2S/đầu phun/vật liệu và bàn in sẵn sàng.
 - Máy phải có dữ liệu mới, đang rảnh, không báo lỗi in và xác nhận có thẻ nhớ. Tệp được gửi qua FTPS trước khi phát lệnh MQTT. Khóa gửi trùng được giữ trong lúc chờ phản hồi/trạng thái mới; nếu hết 60 giây sẽ có thông báo cần kiểm tra máy trước khi thử lại.

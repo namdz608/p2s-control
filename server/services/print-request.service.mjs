@@ -27,9 +27,9 @@ export function buildPrintRequest(project, input, state) {
       const tray = unit?.trays.find((item) => Number(item.id) === selected % 4);
       if (!tray)
         throw new AppError(`Khay AMS chọn cho filament ${filament.id} không có trong dữ liệu máy.`);
-      if (!tray.type && input.mappingMode !== 'manual')
-        throw new AppError(`Chọn khay AMS có vật liệu cho filament ${filament.id}.`);
-      if (tray.type && tray.type.toUpperCase() !== filament.type.toUpperCase())
+      if (input.mappingMode === 'manual') continue;
+      if (!tray.type) throw new AppError(`Chọn khay AMS có vật liệu cho filament ${filament.id}.`);
+      if (tray.type.toUpperCase() !== filament.type.toUpperCase())
         throw new AppError(
           `Filament ${filament.id} cần ${filament.type}; khay chọn đang chứa ${tray.type}.`,
         );
@@ -39,12 +39,7 @@ export function buildPrintRequest(project, input, state) {
           : null;
       const expectedColor = color(filament.color);
       const actualColor = color(tray.color);
-      if (
-        input.mappingMode !== 'manual' &&
-        expectedColor &&
-        actualColor &&
-        expectedColor !== actualColor
-      )
+      if (expectedColor && actualColor && expectedColor !== actualColor)
         throw new AppError(
           `Filament ${filament.id} cần màu ${expectedColor}; khay AMS ${Math.floor(selected / 4) + 1} · A${(selected % 4) + 1} đang khai báo màu ${actualColor}. Chọn khay đúng màu hoặc sửa khai báo vật liệu trên máy in.`,
         );

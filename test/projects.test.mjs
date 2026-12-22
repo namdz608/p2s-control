@@ -80,7 +80,7 @@ test('a reported printer error does not block sending a ready print', () => {
   assert.equal(request.print.auto_bed_leveling, 1);
 });
 
-test('manual individual print honors A2 even when file name says AMS4 and reported color differs', () => {
+test('manual individual print honors A2 even when the filename, reported color or material differs', () => {
   const project = {
     id: 'gray',
     name: 'gray-AMS4',
@@ -103,14 +103,19 @@ test('manual individual print honors A2 even when file name says AMS4 and report
   };
   assert.deepEqual(buildPrintRequest(project, input, state).print.ams_mapping, [-1, -1, -1, 1]);
   assert.throws(() => buildPrintRequest(project, { ...input, mappingMode: 'auto' }, state), /màu/);
-  assert.throws(
-    () =>
-      buildPrintRequest(project, input, {
-        ...state,
-        ams: [{ id: '0', trays: [{ id: '1', type: 'PETG', color: '#808080' }] }],
-      }),
-    /cần PLA/,
+  const differentMaterial = {
+    ...state,
+    ams: [{ id: '0', trays: [{ id: '1', type: 'PETG', color: '#808080' }] }],
+  };
+  assert.deepEqual(
+    buildPrintRequest(project, input, differentMaterial).print.ams_mapping,
+    input.mapping,
   );
+  for (const mappingMode of ['auto', undefined])
+    assert.throws(
+      () => buildPrintRequest(project, { ...input, mappingMode }, differentMaterial),
+      /cần PLA/,
+    );
   assert.deepEqual(
     buildPrintRequest(project, input, {
       ...state,
