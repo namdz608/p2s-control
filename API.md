@@ -98,6 +98,8 @@ Mọi lệnh bị chặn khi mất kết nối, dữ liệu quá cũ, đang đ�
 
 Lệnh `amsAutoRefill` trả `200 { "ok": true, "amsAutoRefill": true }` hoặc `false` theo trạng thái P2S xác nhận. Nếu máy chưa xác nhận, API trả `504`. `GET /api/v1/printer` trả `printer.amsAutoRefill` là trạng thái từ máy hoặc `null` khi chưa biết, và `printer.amsAutoRefillPending` cho biết đang chờ xác nhận. `printer.amsRefillGroups` chứa các nhóm khay máy báo, mỗi nhóm là một mảng `{ amsId, trayId }` với chỉ số bắt đầu từ 0. `null` là chưa nhận nhóm, `[]` là máy báo chưa có nhóm.
 
+`GET /api/v1/printer` trả `printer.activeFilament` là `null` khi máy chưa báo cuộn đang nạp. Khi có dữ liệu, `source` nhận `ams` hoặc `external`, `type` là loại nhựa khai báo, có thể rỗng. Nguồn `ams` có thêm `amsId` và `trayId` bắt đầu từ 0.
+
 ### Báo lỗi, kiểm tra và hiệu chuẩn
 
 `GET /api/v1/printer` trả thêm `health`: `status` (`ok`, `warning`, `error`, `unknown`), `lastReport`, `checks`, `faults`, `lastCheck`. Mỗi lỗi có `kind`, `code`, `severity`, `title`, `description`, `url`. Mã in là 8 ký tự hex; HMS là 16 ký tự (`attr` + `code`). Mô tả lấy từ `e.bambulab.com` bằng mã lỗi, không gửi IP/serial/Access Code. App giới hạn thời gian tra cứu, cache kết quả và vẫn giữ mã gốc khi mất Internet.

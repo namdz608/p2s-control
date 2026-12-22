@@ -16,6 +16,42 @@ const number = (value) =>
     ? null
     : Number(value);
 const array = (value) => (Array.isArray(value) ? value : []);
+export function readExtruder(device) {
+  const extruder = device?.extruder;
+  if (!Number.isInteger(extruder?.state) || (extruder.state & 15) !== 1) return null;
+  const info = extruder.info?.find?.((entry) => entry?.id === 0);
+  if (!Number.isInteger(info?.info) || !Number.isInteger(info.snow)) return null;
+  const ams = (info.snow >> 8) & 255;
+  const slot = info.snow & 255;
+  return {
+    loaded: (info.info & 2) !== 0,
+    direction: (info.info >> 11) & 3,
+    busy: (extruder.state & (1 << 19)) !== 0,
+    source: slot === 255 ? null : ams >= 254 ? 'external' : `${ams}:${slot}`,
+    ams,
+    slot,
+  };
+}
+export function activeFilament(print, units, extruder, trayNow) {
+  if (extruder ? !extruder.loaded || !extruder.source : trayNow == null || trayNow === 255)
+    return null;
+  if (extruder?.source === 'external' || (!extruder && trayNow === 254)) {
+    const virtual = [print?.vir_slot].flat();
+    const tray =
+      virtual.find((item) => Number(item?.id) === (extruder?.ams ?? 255)) ??
+      virtual.find((item) => [254, 255].includes(Number(item?.id))) ??
+      print?.vt_tray;
+    return { source: 'external', type: typeof tray?.tray_type === 'string' ? tray.tray_type : '' };
+  }
+  const ht = trayNow >= 128 && trayNow < 136;
+  const amsId = extruder?.ams ?? (ht ? trayNow : Math.floor(trayNow / 4));
+  const trayId = extruder?.slot ?? (ht ? 0 : trayNow % 4);
+  const unit = units.find((item) => Number(item.id) === amsId);
+  const tray = unit?.trays.find((item) => Number(item.id) === trayId);
+  return tray
+    ? { source: 'ams', amsId, trayId, type: typeof tray.type === 'string' ? tray.type : '' }
+    : null;
+}
 function usbSpaceFrom(source) {
   if (!object(source)) return null;
   const total = number(source.tl_external_total_kb);

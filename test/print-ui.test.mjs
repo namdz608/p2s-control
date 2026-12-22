@@ -368,9 +368,12 @@ test('print setup swaps the preview to the image of the selected plate', async (
   f.node('#print-dialog').showModal = () => {};
   f.node('#print-form').reset = () => {};
   vm.runInContext(
-    `UI.projects = [{ id: 'abc', name: 'Goku-SSJ4-10cm-P2S', size: 10, addedAt: '2026-11-08', plates: [{ number: 1, seconds: 8700, filamentCount: 1, filaments: [] }, { number: 5, seconds: 780, filamentCount: 1, filaments: [] }] }]; UI.printer.ams = [{ id: '0', trays: [] }]; openPrint('abc');`,
+    `UI.projects = [{ id: 'abc', name: 'Goku-SSJ4-10cm-P2S', size: 10, addedAt: '2026-11-08', plates: [{ number: 1, seconds: 8700, filamentCount: 1, filaments: [{id:1,type:'PLA'}] }, { number: 5, seconds: 780, filamentCount: 2, filaments: [{id:1,type:'PETG'},{id:2,type:'TPU'}] }] }]; UI.printer.ams = [{ id: '0', trays: [] }]; openPrint('abc');`,
     f.context,
   );
+  const options = f.node('#print-plate').innerHTML;
+  assert.match(options, /Plate 1 · PLA/);
+  assert.match(options, /Plate 5 · PETG \+ TPU/);
   const preview = f.node('#print-preview');
   assert.equal(preview.src, '/api/v1/projects/abc/preview?plate=1');
   assert.match(preview.alt, /Plate 1/);
@@ -391,10 +394,10 @@ test('the printing screen shows the plate image of the file currently printing',
   const id = 'a'.repeat(32);
   vm.runInContext(
     `UI.projects = [
-      { id: '${id}', name: '01-Batman-AMS1', plates: [{ number: 1 }, { number: 5 }] },
+      { id: '${id}', name: '01-Batman-AMS1', plates: [{ number: 1, filaments: [{type:'PLA'}] }, { number: 5, filaments: [{type:'PETG'}, {type:'PETG'}] }] },
       { id: 'other', name: '02-Base-AMS2', plates: [{ number: 1 }] }
     ];
-    UI.printer = { status: 'RUNNING', task: '01-Batman-AMS1', activeFile: '/data/Metadata/plate_5.gcode' };
+    UI.printer = { fresh: true, status: 'RUNNING', task: '01-Batman-AMS1', activeFile: '/data/Metadata/plate_5.gcode', activeFilament: {source:'ams', amsId:0, trayId:0, type:'PLA'}, ams: [{id:'0'}] };
     UI.queue = { active: true, status: 'printing', items: [], completed: 0 };
     renderJobPreview();`,
     f.context,
@@ -411,6 +414,7 @@ test('the printing screen shows the plate image of the file currently printing',
   assert.equal(f.node('#printer-platform').hidden, true);
   assert.match(f.node('#job-preview-caption').textContent, /01-Batman-AMS1 · Plate 5/);
   assert.match(f.node('#job-description').textContent, /Plate 5/);
+  assert.match(f.node('#job-material').textContent, /Trong tệp.*PETG.*Đang nạp.*A1.*PLA/);
   const staleLoad = preview.onload;
   vm.runInContext(
     `UI.printer.activeFile = '/data/Metadata/plate_1.gcode'; renderJobPreview();`,
@@ -426,6 +430,7 @@ test('the printing screen shows the plate image of the file currently printing',
   assert.equal(f.node('#printer-illustration').hidden, true);
   vm.runInContext(`UI.printer.status = 'IDLE'; renderJobPreview();`, f.context);
   assert.equal(f.node('#job-preview-frame').hidden, true);
+  assert.equal(f.node('#job-material').hidden, true);
   assert.equal(f.node('#printer-illustration').hidden, false);
   assert.equal(preview.hidden, true);
 });
@@ -466,7 +471,7 @@ test('a duplicated file name does not show the wrong plate image', async () => {
 test('the queue card previews the plate the queue is printing', async () => {
   const f = await ui();
   vm.runInContext(
-    `UI.projects = [{ id: 'abc', name: '03-Cape <red>', plates: [{ number: 2 }, { number: 4 }] }];
+    `UI.projects = [{ id: 'abc', name: '03-Cape <red>', plates: [{ number: 2 }, { number: 4, filaments: [{type:'PETG'}] }] }];
     UI.printer = { status: 'IDLE' };
     UI.queue = { active: true, status: 'printing', completed: 0, items: [
       { id: 'abc', name: '03-Cape <red>', plate: 4, status: 'printing' }
@@ -481,7 +486,11 @@ test('the queue card previews the plate the queue is printing', async () => {
   preview.onload();
   assert.equal(preview.hidden, false);
   assert.equal(f.node('#queue-preview-frame').hidden, false);
-  assert.equal(f.node('#queue-preview-caption').textContent, 'Đang in 03-Cape <red> · Plate 4');
+  assert.equal(
+    f.node('#queue-preview-caption').textContent,
+    'Đang in 03-Cape <red> · Plate 4 · PETG',
+  );
+  assert.match(f.node('#queue-items').innerHTML, /Plate 4 · PETG/);
   preview.onerror();
   assert.equal(f.node('#queue-preview-frame').hidden, true);
 });

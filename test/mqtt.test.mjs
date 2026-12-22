@@ -76,6 +76,40 @@ test('real MQTT over TLS authenticates, subscribes, merges deltas, sends command
       );
     await report({ print: { gcode_state: 'RUNNING', nozzle_temper: 220, mc_percent: 10 } });
     await until(() => printer.snapshot().progress === 10);
+    assert.equal(printer.snapshot().activeFilament, null);
+    await report({
+      print: {
+        ams: {
+          tray_now: '0',
+          ams: [
+            {
+              id: '0',
+              tray: [
+                { id: '0', tray_type: 'PLA' },
+                { id: '1', tray_type: 'PETG' },
+              ],
+            },
+          ],
+        },
+        vir_slot: [{ id: '255', tray_type: 'TPU' }],
+      },
+    });
+    await until(() => printer.snapshot().activeFilament?.type === 'PLA');
+    await report({
+      print: { device: { extruder: { state: 1, info: [{ id: 0, info: 74, snow: 1 }] } } },
+    });
+    await until(() => printer.snapshot().activeFilament?.type === 'PETG');
+    assert.deepEqual(printer.snapshot().activeFilament, {
+      source: 'ams',
+      amsId: 0,
+      trayId: 1,
+      type: 'PETG',
+    });
+    await report({ print: { device: { extruder: { info: [{ id: 0, info: 74, snow: 65280 }] } } } });
+    await until(() => printer.snapshot().activeFilament?.source === 'external');
+    assert.equal(printer.snapshot().activeFilament.type, 'TPU');
+    await report({ print: { device: { extruder: { info: [{ id: 0, info: 72, snow: 0 }] } } } });
+    await until(() => printer.snapshot().activeFilament === null);
     await report({ print: { mc_percent: 11 } });
     await until(() => printer.snapshot().progress === 11);
     const refresh = printer.refreshStatus();
@@ -102,7 +136,7 @@ test('real MQTT over TLS authenticates, subscribes, merges deltas, sends command
     await report({ print: { hms: [] } });
     await until(() => printer.snapshot().healthFresh);
     assert.equal(printer.snapshot().amsAutoRefill, null);
-    const refillAms = { ams: [{ id: '0', tray: [{ id: '0' }, { id: '2' }] }] };
+    const refillAms = { ams: [{ id: '0', tray: [{ id: '0', tray_type: 'PLA' }, { id: '2' }] }] };
     await report({
       print: {
         cfg: 'C10057DC99',
@@ -111,12 +145,17 @@ test('real MQTT over TLS authenticates, subscribes, merges deltas, sends command
       },
     });
     await until(() => printer.snapshot().amsRefillGroups?.length === 1);
-    printer.fieldReports.clear(); // New MQTT session has not reported groups yet.
-    await report({ print: { gcode_state: 'RUNNING', cfg: 'C10057DC99' } });
+    printer.fieldReports.clear(); // New MQTT session has not reported the AMS trays yet.
+    await report({ print: { gcode_state: 'RUNNING', cfg: 'C10057DC99', ams: { tray_now: '0' } } });
     await until(() => printer.snapshot().amsAutoRefill === true);
     assert.equal(printer.snapshot().amsRefillGroups, null);
+    assert.equal(printer.snapshot().activeFilament, null);
     await report({ print: { filam_bak: [5] } });
     await until(() => printer.snapshot().amsRefillGroups?.length === 1);
+    await report({
+      print: { ams: { ams: [{ id: '0', tray: [{ id: '0', tray_type: 'PETG' }] }] } },
+    });
+    await until(() => printer.snapshot().activeFilament?.type === 'PETG');
     await report({ print: { device: { extruder: { info: [{ id: 0 }] } } } });
     await until(() => printer.snapshot().amsRefillGroups?.length === 0);
     const ams = { ams: [{ id: '0', tray: [] }] };

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { AppError } from '../errors/app-error.mjs';
 import { printerFaults } from '../models/printer-health.model.mjs';
+import { readExtruder } from '../models/printer-state.model.mjs';
 import { makeCommand } from './printer-command.service.mjs';
 
 const resting = new Set(['IDLE', 'FINISH', 'FAILED']);
@@ -106,23 +107,6 @@ const messages = {
   uncertain:
     'Chưa xác nhận được trạng thái. Kiểm tra trực tiếp trên P2S trước khi kết thúc thao tác.',
 };
-
-function readExtruder(device) {
-  const extruder = device?.extruder;
-  if (!Number.isInteger(extruder?.state) || (extruder.state & 15) !== 1) return null;
-  const info = extruder.info?.find?.((entry) => entry?.id === 0);
-  if (!Number.isInteger(info?.info) || !Number.isInteger(info.snow)) return null;
-  const ams = (info.snow >> 8) & 255;
-  const slot = info.snow & 255;
-  return {
-    loaded: (info.info & 2) !== 0,
-    direction: (info.info >> 11) & 3,
-    busy: (extruder.state & (1 << 19)) !== 0,
-    source: slot === 255 ? null : ams >= 254 ? 'external' : `${ams}:${slot}`,
-    ams,
-    slot,
-  };
-}
 
 function resolveTarget(source, raw) {
   if (source === 'external') {

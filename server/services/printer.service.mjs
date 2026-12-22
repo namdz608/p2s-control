@@ -1,7 +1,13 @@
 import mqtt from 'mqtt';
 import tls from 'node:tls';
 import { randomBytes } from 'node:crypto';
-import { amsRefillReport, mergeReport, summarize } from '../models/printer-state.model.mjs';
+import {
+  activeFilament,
+  amsRefillReport,
+  mergeReport,
+  readExtruder,
+  summarize,
+} from '../models/printer-state.model.mjs';
 import { makeCommand } from './printer-command.service.mjs';
 import { AppError } from '../errors/app-error.mjs';
 import { PrinterMaintenanceService } from './printer-maintenance.service.mjs';
@@ -33,6 +39,10 @@ const trackedFields = [
   'nozzle_target_temper',
   'bed_temper',
   'ams_status',
+  'ams_tray_now',
+  'ams_trays',
+  'vir_slot',
+  'vt_tray',
   'amsAutoRefill',
   'amsRefillGroups',
   'extruder_state',
@@ -50,6 +60,10 @@ function validField(field, value) {
   if (field === 'sdcard' || field === 'amsAutoRefill') return typeof value === 'boolean';
   if (field === 'amsRefillGroups') return value !== null;
   if (field === 'ams_status') return uint32(value) && value <= 0xffff;
+  if (field === 'ams_tray_now') return uint32(value) && value <= 255;
+  if (field === 'ams_trays') return Array.isArray(value);
+  if (field === 'vir_slot' || field === 'vt_tray')
+    return value !== null && typeof value === 'object';
   if (field === 'extruder_state') return uint32(value) && (value & 15) === 1;
   if (field === 'extruder_info')
     return (
@@ -102,8 +116,25 @@ export class PrinterService {
           Date.now() - this.fieldReports.get(field).at < this.freshnessMs,
       ]),
     );
+    const state = summarize(this.raw, refill);
+    const extruder = readExtruder({
+      extruder: {
+        state: this.fieldReports.get('extruder_state')?.value,
+        info: this.fieldReports.get('extruder_info')?.value,
+      },
+    });
+    const trayNow = this.fieldReports.get('ams_tray_now')?.value;
+    const external = {
+      vir_slot: this.fieldReports.get('vir_slot')?.value,
+      vt_tray: this.fieldReports.get('vt_tray')?.value,
+    };
+    const materialTrays = this.fieldReports.has('ams_trays') ? state.ams : [];
     return {
-      ...summarize(this.raw, refill),
+      ...state,
+      activeFilament:
+        this.connection === 'connected'
+          ? activeFilament(external, materialTrays, extruder, trayNow)
+          : null,
       connection: this.connection,
       message: this.message,
       lastReport: this.lastReport ? new Date(this.lastReport).toISOString() : null,
@@ -147,6 +178,12 @@ export class PrinterService {
           ? Boolean(BigInt(`0x${delta.cfg}`) & (1n << 18n))
           : null;
     } else delete fields.amsAutoRefill;
+    if (Object.hasOwn(delta.ams ?? {}, 'tray_now')) {
+      const value = delta.ams.tray_now;
+      fields.ams_tray_now =
+        typeof value === 'string' && /^\d{1,3}$/.test(value) ? Number(value) : value;
+    }
+    if (Object.hasOwn(delta.ams ?? {}, 'ams')) fields.ams_trays = delta.ams.ams;
     const extruder = delta.device?.extruder;
     if (extruder && Object.hasOwn(extruder, 'state')) fields.extruder_state = extruder.state;
     if (extruder && Object.hasOwn(extruder, 'info')) fields.extruder_info = extruder.info;
@@ -254,7 +291,11 @@ export class PrinterService {
               'sdcard',
             ].some((key) => key in report.print);
           const refill = amsRefillReport(report.print);
-          if (telemetry || refill || Object.hasOwn(report.print ?? {}, 'cfg'))
+          if (
+            telemetry ||
+            refill ||
+            ['cfg', 'vir_slot', 'vt_tray'].some((key) => Object.hasOwn(report.print ?? {}, key))
+          )
             this.recordTelemetry(report.print, Boolean(telemetry), refill);
           this.maintenance.observe(report);
           void this.filamentChange.observe(report).catch(() => this.filamentChange.interrupt());

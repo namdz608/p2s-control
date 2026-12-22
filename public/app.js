@@ -173,6 +173,7 @@ async function fetchState() {
       UI.health.status = 'unknown';
       renderHealth();
       disableControls();
+      renderJobMaterial(printingNow() ? currentPrintTarget() : null);
       renderPrintControls();
       renderFilamentChange();
       renderAmsAutoRefill();
@@ -839,7 +840,7 @@ async function deleteUsbSelected() {
     renderUsb();
   }
 }
-function refillSlotLabel({ amsId, trayId }) {
+function amsSlotLabel({ amsId, trayId }) {
   if (amsId >= 128 && amsId < 136) return `AMS HT ${amsId - 127}`;
   const slot = `A${trayId + 1}`;
   return UI.printer.ams?.length === 1 && amsId === 0 ? slot : `AMS ${amsId + 1} · ${slot}`;
@@ -874,7 +875,7 @@ function renderAmsAutoRefill() {
     !available || !Array.isArray(groups)
       ? 'Chưa có dữ liệu nhóm dự phòng từ P2S.'
       : groups.length
-        ? `Nhóm dự phòng P2S đã ghép — ${groups.map((group) => group.map(refillSlotLabel).join(' ↔ ')).join(' | ')}`
+        ? `Nhóm dự phòng P2S đã ghép — ${groups.map((group) => group.map(amsSlotLabel).join(' ↔ ')).join(' | ')}`
         : 'P2S chưa ghép khay dự phòng nào.';
 }
 async function toggleAmsAutoRefill() {
@@ -1393,16 +1394,26 @@ function renderPrintControls() {
     failed: 'Lỗi',
     cancelled: 'Đã hủy',
   };
+  const projectsById = new Map(UI.projects.map((project) => [project.id, project]));
   $('#queue-items').innerHTML = queue.items
-    .map(
-      (item) =>
-        `<li><span>${escape(item.name)} · Plate ${item.plate}</span><strong>${escape(labels[item.status] || item.status)}</strong></li>`,
-    )
+    .map((item) => {
+      const plate = projectsById.get(item.id)?.plates.find((entry) => entry.number === item.plate);
+      return `<li><span>${escape(item.name)} · ${escape(plateLabel(plate, item.plate))}</span><strong>${escape(labels[item.status] || item.status)}</strong></li>`;
+    })
     .join('');
   renderQueuePreview();
 }
 function printingNow() {
   return ['RUNNING', 'PAUSE', 'PREPARE', 'SLICING'].includes(UI.printer?.status);
+}
+function plateMaterials(plate) {
+  const filaments = (plate?.filaments || []).map(({ type }) =>
+    typeof type === 'string' ? type.trim().toUpperCase() : '',
+  );
+  return [...new Set(filaments.filter(Boolean))].join(' + ');
+}
+function plateLabel(plate, plateNumber = plate?.number) {
+  return [`Plate ${plateNumber}`, plateMaterials(plate)].filter(Boolean).join(' · ');
 }
 function plateNumberFromFile(file) {
   const match = /plate_([1-9]\d{0,2})\.gcode/i.exec(file || '');
@@ -1561,12 +1572,35 @@ async function loadModelPreview() {
       error instanceof TypeError ? 'Không tải được chế độ xem 3D.' : error.message;
   }
 }
+function renderJobMaterial(target) {
+  const field = $('#job-material');
+  const material = plateMaterials(
+    target?.project.plates.find((plate) => plate.number === target.plate),
+  );
+  const printer = UI.printer;
+  const loaded =
+    printer.fresh && ['RUNNING', 'PAUSE'].includes(printer.status) ? printer.activeFilament : null;
+  const parts = [];
+  if (material) parts.push(`Trong tệp · ${material}`);
+  if (loaded) {
+    const source = loaded.source === 'external' ? 'Cuộn ngoài' : amsSlotLabel(loaded);
+    parts.push(`Đang nạp · ${source} · ${loaded.type || 'Chưa rõ loại nhựa'}`);
+  }
+  if (printingNow() && !parts.length) parts.push('Chưa rõ vật liệu của bản in.');
+  const text = parts.join(' | ');
+  if (field.textContent !== text) field.textContent = text;
+  field.hidden = !text;
+}
 function renderJobPreview() {
   const preview = $('#job-preview');
   const frame = $('#job-preview-frame');
   const illustration = $('#printer-illustration');
   const platform = $('#printer-platform');
-  const target = printingNow() ? currentPrintTarget() : null;
+  const printing = printingNow();
+  const target = printing ? currentPrintTarget() : null;
+  renderJobMaterial(target);
+  const plate = target?.plate ?? (printing ? plateNumberFromFile(UI.printer.activeFile) : null);
+  if (plate) $('#job-description').textContent = `Plate ${plate} của tệp đang in`;
   const showMachine = () => {
     if (illustration) illustration.hidden = false;
     if (platform) platform.hidden = false;
@@ -1578,7 +1612,6 @@ function renderJobPreview() {
     return;
   }
   $('#job-preview-caption').textContent = `${target.project.name} · Plate ${target.plate}`;
-  $('#job-description').textContent = `Plate ${target.plate} của tệp đang in`;
   const request = bindPlatePreview(preview, target.project, target.plate);
   const reveal = preview.onload;
   const fail = preview.onerror;
@@ -1609,7 +1642,8 @@ function renderQueuePreview() {
     (project?.plates?.length === 1 ? project.plates[0].number : null);
   if (!image) return;
   if (project && plate)
-    $('#queue-preview-caption').textContent = `Đang in ${project.name} · Plate ${plate}`;
+    $('#queue-preview-caption').textContent =
+      `Đang in ${project.name} · ${plateLabel(project.plates.find((entry) => entry.number === plate))}`;
   const request = bindPlatePreview(image, project, plate);
   if (!project || !plate) {
     if (frame) frame.hidden = true;
@@ -1736,7 +1770,7 @@ function openPrint(id) {
   $('#print-plate').innerHTML = project.plates
     .map(
       (plate) =>
-        `<option value="${plate.number}">Plate ${plate.number}${plate.seconds ? ` · ${duration(plate.seconds / 60)}` : ''}</option>`,
+        `<option value="${plate.number}">${escape(plateLabel(plate))}${plate.seconds ? ` · ${duration(plate.seconds / 60)}` : ''}</option>`,
     )
     .join('');
   if (project.plates[0]) $('#print-plate').value = String(project.plates[0].number);
@@ -1855,11 +1889,11 @@ function printRefillSummary(selections) {
       const slot = { amsId: Math.floor(value / 4), trayId: value % 4 };
       const isSelected = (item) => item.amsId === slot.amsId && item.trayId === slot.trayId;
       const group = groups.find((items) => items.some(isSelected));
-      const label = refillSlotLabel(slot);
+      const label = amsSlotLabel(slot);
       return group
         ? `${label} có khay dự phòng ${group
             .filter((item) => !isSelected(item))
-            .map(refillSlotLabel)
+            .map(amsSlotLabel)
             .join(', ')}.`
         : `${label} chưa có khay dự phòng.`;
     })
