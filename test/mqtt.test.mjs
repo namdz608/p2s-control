@@ -102,6 +102,23 @@ test('real MQTT over TLS authenticates, subscribes, merges deltas, sends command
     await report({ print: { hms: [] } });
     await until(() => printer.snapshot().healthFresh);
     assert.equal(printer.snapshot().amsAutoRefill, null);
+    const refillAms = { ams: [{ id: '0', tray: [{ id: '0' }, { id: '2' }] }] };
+    await report({
+      print: {
+        cfg: 'C10057DC99',
+        ams: refillAms,
+        device: { extruder: { info: [{ id: 0, filam_bak: [5] }] } },
+      },
+    });
+    await until(() => printer.snapshot().amsRefillGroups?.length === 1);
+    printer.fieldReports.clear(); // New MQTT session has not reported groups yet.
+    await report({ print: { gcode_state: 'RUNNING', cfg: 'C10057DC99' } });
+    await until(() => printer.snapshot().amsAutoRefill === true);
+    assert.equal(printer.snapshot().amsRefillGroups, null);
+    await report({ print: { filam_bak: [5] } });
+    await until(() => printer.snapshot().amsRefillGroups?.length === 1);
+    await report({ print: { device: { extruder: { info: [{ id: 0 }] } } } });
+    await until(() => printer.snapshot().amsRefillGroups?.length === 0);
     const ams = { ams: [{ id: '0', tray: [] }] };
     await report({ print: { cfg: 'C10053DC99', ams } });
     await until(() => printer.snapshot().amsAutoRefill === false);

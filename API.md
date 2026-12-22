@@ -96,7 +96,7 @@ Response gồm `configured`, `name`, `host`, `serial`, `hasAccessCode` và `fing
 
 Mọi lệnh bị chặn khi mất kết nối, dữ liệu quá cũ, đang đổi cấu hình hoặc đang gửi tác vụ in. Không có endpoint gửi G-code tùy ý.
 
-Lệnh `amsAutoRefill` trả `200 { "ok": true, "amsAutoRefill": true }` hoặc `false` theo trạng thái P2S xác nhận. Nếu máy chưa xác nhận, API trả `504`. `GET /api/v1/printer` trả `printer.amsAutoRefill` là trạng thái từ máy hoặc `null` khi chưa biết, và `printer.amsAutoRefillPending` cho biết đang chờ xác nhận.
+Lệnh `amsAutoRefill` trả `200 { "ok": true, "amsAutoRefill": true }` hoặc `false` theo trạng thái P2S xác nhận. Nếu máy chưa xác nhận, API trả `504`. `GET /api/v1/printer` trả `printer.amsAutoRefill` là trạng thái từ máy hoặc `null` khi chưa biết, và `printer.amsAutoRefillPending` cho biết đang chờ xác nhận. `printer.amsRefillGroups` chứa các nhóm khay máy báo, mỗi nhóm là một mảng `{ amsId, trayId }` với chỉ số bắt đầu từ 0. `null` là chưa nhận nhóm, `[]` là máy báo chưa có nhóm.
 
 ### Báo lỗi, kiểm tra và hiệu chuẩn
 

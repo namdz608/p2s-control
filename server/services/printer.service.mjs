@@ -1,7 +1,7 @@
 import mqtt from 'mqtt';
 import tls from 'node:tls';
 import { randomBytes } from 'node:crypto';
-import { mergeReport, summarize } from '../models/printer-state.model.mjs';
+import { amsRefillReport, mergeReport, summarize } from '../models/printer-state.model.mjs';
 import { makeCommand } from './printer-command.service.mjs';
 import { AppError } from '../errors/app-error.mjs';
 import { PrinterMaintenanceService } from './printer-maintenance.service.mjs';
@@ -34,6 +34,7 @@ const trackedFields = [
   'bed_temper',
   'ams_status',
   'amsAutoRefill',
+  'amsRefillGroups',
   'extruder_state',
   'extruder_info',
 ];
@@ -47,6 +48,7 @@ function validField(field, value) {
       Array.isArray(value) && value.every((item) => item && uint32(item.attr) && uint32(item.code))
     );
   if (field === 'sdcard' || field === 'amsAutoRefill') return typeof value === 'boolean';
+  if (field === 'amsRefillGroups') return value !== null;
   if (field === 'ams_status') return uint32(value) && value <= 0xffff;
   if (field === 'extruder_state') return uint32(value) && (value & 15) === 1;
   if (field === 'extruder_info')
@@ -88,6 +90,10 @@ export class PrinterService {
     this.events = this.events.slice(0, 60);
   }
   snapshot() {
+    const refill =
+      this.connection === 'connected'
+        ? (this.fieldReports.get('amsRefillGroups')?.value ?? null)
+        : null;
     const fieldFresh = Object.fromEntries(
       trackedFields.map((field) => [
         field,
@@ -97,7 +103,7 @@ export class PrinterService {
       ]),
     );
     return {
-      ...summarize(this.raw),
+      ...summarize(this.raw, refill),
       connection: this.connection,
       message: this.message,
       lastReport: this.lastReport ? new Date(this.lastReport).toISOString() : null,
@@ -125,14 +131,15 @@ export class PrinterService {
         409,
       );
   }
-  recordTelemetry(delta, telemetry = true) {
+  recordTelemetry(delta, telemetry = true, refill = amsRefillReport(delta)) {
     const at = Date.now();
     if (telemetry) {
       this.lastReport = at;
       this.message = 'Đang nhận dữ liệu từ máy in.';
     }
     const version = ++this.reportVersion;
-    const fields = { ...delta };
+    const fields = { ...delta, amsRefillGroups: refill };
+    if (!refill) delete fields.amsRefillGroups;
     if (Object.hasOwn(delta, 'cfg')) {
       // Bambu Studio reads the current Auto Refill setting from bit 18 of print.cfg.
       fields.amsAutoRefill =
@@ -246,8 +253,9 @@ export class PrinterService {
               'print_error',
               'sdcard',
             ].some((key) => key in report.print);
-          if (telemetry || Object.hasOwn(report.print ?? {}, 'cfg'))
-            this.recordTelemetry(report.print, Boolean(telemetry));
+          const refill = amsRefillReport(report.print);
+          if (telemetry || refill || Object.hasOwn(report.print ?? {}, 'cfg'))
+            this.recordTelemetry(report.print, Boolean(telemetry), refill);
           this.maintenance.observe(report);
           void this.filamentChange.observe(report).catch(() => this.filamentChange.interrupt());
           const status = summarize(this.raw).status;

@@ -48,12 +48,14 @@ test('AMS refill switch waits for the printer and uses the confirmed setting', a
   const f = await fixture();
   vm.runInContext(
     `calls = []; UI.printer.ams = [{ id: '0' }]; UI.printer.amsAutoRefill = false;
+    UI.printer.amsRefillGroups = [[{ amsId: 0, trayId: 0 }, { amsId: 0, trayId: 2 }]];
     api = (url, options) => new Promise(resolve => { calls.push({ url, body: options.body }); respond = resolve; });
     loadState = async () => {}; renderAmsAutoRefill();`,
     f.context,
   );
   const button = f.node('#ams-auto-refill-toggle');
   assert.equal(button.disabled, false);
+  assert.match(f.node('#ams-refill-groups').textContent, /A1 ↔ A3/);
   assert.equal(button.attributes['aria-checked'], 'false');
   const update = vm.runInContext('toggleAmsAutoRefill()', f.context);
   assert.equal(button.disabled, true);
@@ -76,6 +78,7 @@ test('AMS refill switch waits for the printer and uses the confirmed setting', a
   vm.runInContext('UI.printer.fresh = false; renderAmsAutoRefill();', f.context);
   assert.equal(button.disabled, true);
   assert.match(f.node('#ams-auto-refill-status').textContent, /chưa nhận/i);
+  assert.doesNotMatch(f.node('#ams-refill-groups').textContent, /A1.*A3/);
 });
 
 test('health page renders specific faults safely and labels stale reports explicitly', async () => {

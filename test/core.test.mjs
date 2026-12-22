@@ -80,6 +80,53 @@ test('USB free space comes from the printer external storage counters', () => {
   );
 });
 
+test('P2S reports actual AMS refill groups and replaces a group when telemetry changes', () => {
+  const initial = {
+    print: {
+      ams: { ams: [{ id: '0', tray: ['0', '1', '2', '3'].map((id) => ({ id })) }] },
+      device: { extruder: { info: [{ id: 0, filam_bak: [5] }] } },
+    },
+  };
+  assert.deepEqual(summarize(initial).amsRefillGroups, [
+    [
+      { amsId: 0, trayId: 0 },
+      { amsId: 0, trayId: 2 },
+    ],
+  ]);
+  const next = mergeReport(initial, {
+    print: { device: { extruder: { info: [{ id: 0, filam_bak: [9] }] } } },
+  });
+  assert.deepEqual(summarize(next).amsRefillGroups, [
+    [
+      { amsId: 0, trayId: 0 },
+      { amsId: 0, trayId: 3 },
+    ],
+  ]);
+  assert.equal(summarize({}).amsRefillGroups, null);
+  assert.deepEqual(
+    summarize(mergeReport(next, { print: { device: { extruder: { info: [{ id: 0 }] } } } }))
+      .amsRefillGroups,
+    [],
+  );
+  const amsWithHt = { ams: [...initial.print.ams.ams, { id: '128', tray: [{ id: '0' }] }] };
+  const mixed = summarize({ print: { ams: amsWithHt, filam_bak: [0x10001] } });
+  assert.deepEqual(mixed.amsRefillGroups, [
+    [
+      { amsId: 0, trayId: 0 },
+      { amsId: 128, trayId: 0 },
+    ],
+  ]);
+  const ordered = summarize({
+    print: { ams: amsWithHt, RefillInfo: [{ spool: [{ pos: 32768 }, { pos: 3 }] }] },
+  });
+  assert.deepEqual(ordered.amsRefillGroups, [
+    [
+      { amsId: 128, trayId: 0 },
+      { amsId: 0, trayId: 3 },
+    ],
+  ]);
+});
+
 test('commands validate temperatures, speed, state and refuse raw G-code', () => {
   assert.equal(makeCommand({ type: 'nozzle', value: 210 }, '9', 'IDLE').print.param, 'M104 S210\n');
   assert.equal(makeCommand({ type: 'speed', value: 2 }, '10', 'RUNNING').print.param, '2');

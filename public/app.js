@@ -839,6 +839,11 @@ async function deleteUsbSelected() {
     renderUsb();
   }
 }
+function refillSlotLabel({ amsId, trayId }) {
+  if (amsId >= 128 && amsId < 136) return `AMS HT ${amsId - 127}`;
+  const slot = `A${trayId + 1}`;
+  return UI.printer.ams?.length === 1 && amsId === 0 ? slot : `AMS ${amsId + 1} · ${slot}`;
+}
 function renderAmsAutoRefill() {
   const printer = UI.printer;
   const button = $('#ams-auto-refill-toggle');
@@ -863,6 +868,14 @@ function renderAmsAutoRefill() {
       : printer.amsAutoRefill
         ? 'Đang bật'
         : 'Đang tắt';
+  const groups = printer.amsRefillGroups;
+  const groupSummary = $('#ams-refill-groups');
+  groupSummary.textContent =
+    !available || !Array.isArray(groups)
+      ? 'Chưa có dữ liệu nhóm dự phòng từ P2S.'
+      : groups.length
+        ? `Nhóm dự phòng P2S đã ghép — ${groups.map((group) => group.map(refillSlotLabel).join(' ↔ ')).join(' | ')}`
+        : 'P2S chưa ghép khay dự phòng nào.';
 }
 async function toggleAmsAutoRefill() {
   if ($('#ams-auto-refill-toggle').disabled) return;
@@ -1363,6 +1376,7 @@ function renderPrintControls() {
     $('#print-error').textContent = UI.queue.active
       ? 'Hàng đợi đang chạy. Hủy hàng đợi trước khi in riêng.'
       : reason;
+    updateMappingSummary();
   }
   const queue = UI.queue;
   $('#queue-status').hidden = queue.status === 'idle';
@@ -1785,19 +1799,26 @@ function readPrintMapping(plate) {
 }
 function updateMappingSummary() {
   const summary = $('#print-mapping-summary');
+  const refillSummary = $('#print-refill-summary');
   if ($('#print-source').value !== 'ams') {
+    refillSummary.hidden = true;
     summary.textContent = 'Bản in này dùng cuộn ngoài.';
     return;
   }
   const plate = UI.selectedProject?.plates.find(
     (item) => item.number === Number($('#print-plate').value),
   );
-  if (!plate) return;
-  summary.textContent = plate.filaments
-    .map((filament) => {
-      const value = $(`[data-filament="${filament.id}"]`)?.value;
-      if (!/^\d+$/.test(value ?? '')) return `Filament ${filament.id}: chưa chọn khay in.`;
-      const selected = Number(value);
+  if (!plate) {
+    refillSummary.hidden = true;
+    return;
+  }
+  const selections = plate.filaments.map((filament) => {
+    const value = $(`[data-filament="${filament.id}"]`)?.value;
+    return { filament, selected: /^\d+$/.test(value ?? '') ? Number(value) : null };
+  });
+  const mappingMessage = selections
+    .map(({ filament, selected }) => {
+      if (selected === null) return `Filament ${filament.id}: chưa chọn khay in.`;
       const unit = (UI.printer.ams || []).find(
         (item) => Number(item.id) === Math.floor(selected / 4),
       );
@@ -1812,6 +1833,35 @@ function updateMappingSummary() {
       const color = materialColor(filament.color);
       const different = color && materialColor(tray.color) !== color;
       return `${selection}${different ? ' (khác màu trong tệp; sẽ dùng cuộn ở khay đã chọn)' : ''}.`;
+    })
+    .join(' ');
+  if (summary.textContent !== mappingMessage) summary.textContent = mappingMessage;
+  const message = printRefillSummary(selections.map(({ selected }) => selected));
+  if (refillSummary.textContent !== message) refillSummary.textContent = message;
+  refillSummary.hidden = false;
+}
+function printRefillSummary(selections) {
+  const printer = UI.printer;
+  if (!printer.fresh || typeof printer.amsAutoRefill !== 'boolean')
+    return 'Chưa nhận được trạng thái Auto Refill từ P2S.';
+  if (!printer.amsAutoRefill) return 'Auto Refill đang tắt.';
+  const groups = printer.amsRefillGroups;
+  if (!Array.isArray(groups)) return 'Chưa có dữ liệu nhóm dự phòng từ P2S.';
+  if (!groups.length) return 'P2S chưa ghép khay dự phòng nào.';
+  const selected = [...new Set(selections.filter((value) => value !== null))];
+  if (!selected.length) return 'Chọn khay bắt đầu để xem khay dự phòng.';
+  return selected
+    .map((value) => {
+      const slot = { amsId: Math.floor(value / 4), trayId: value % 4 };
+      const isSelected = (item) => item.amsId === slot.amsId && item.trayId === slot.trayId;
+      const group = groups.find((items) => items.some(isSelected));
+      const label = refillSlotLabel(slot);
+      return group
+        ? `${label} có khay dự phòng ${group
+            .filter((item) => !isSelected(item))
+            .map(refillSlotLabel)
+            .join(', ')}.`
+        : `${label} chưa có khay dự phòng.`;
     })
     .join(' ');
 }

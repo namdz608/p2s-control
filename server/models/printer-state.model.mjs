@@ -23,8 +23,73 @@ function usbSpaceFrom(source) {
   if (total === null || free === null || total <= 0 || free < 0 || free > total) return null;
   return { totalBytes: Math.round(total * 1024), freeBytes: Math.round(free * 1024) };
 }
-export function summarize(raw) {
+export function amsRefillReport(print) {
+  if (Array.isArray(print?.RefillInfo)) return { chains: print.RefillInfo };
+  const extruder = array(print?.device?.extruder?.info).find((item) => item?.id === 0);
+  if (extruder) return { masks: array(extruder.filam_bak) };
+  return Array.isArray(print?.filam_bak) ? { masks: print.filam_bak } : null;
+}
+function amsRefillGroups(report, units) {
+  if (!report) return null;
+  const { chains, masks } = report;
+
+  const slots = units
+    .flatMap((unit) =>
+      unit.trays.map((tray) => ({ amsId: Number(unit.id), trayId: Number(tray.id) })),
+    )
+    .filter(
+      ({ amsId, trayId }) =>
+        Number.isInteger(amsId) &&
+        amsId >= 0 &&
+        amsId <= 255 &&
+        Number.isInteger(trayId) &&
+        trayId >= 0 &&
+        trayId < 4,
+    );
+  if (chains) {
+    const byPosition = new Map(slots.map((slot) => [slot.amsId * 256 + slot.trayId, slot]));
+    return chains
+      .map((chain) =>
+        [...new Set(array(chain?.spool).map((spool) => spool?.pos))]
+          .map((position) => byPosition.get(position))
+          .filter(Boolean),
+      )
+      .filter((group) => group.length > 1);
+  }
+  // P2S firmware reports one bitmask per native group. AMS HT starts at bit 16.
+  const legacySlots = slots.filter(
+    ({ amsId, trayId }) => amsId < 4 || (amsId >= 128 && amsId < 136 && trayId === 0),
+  );
+  return [...new Set(masks)]
+    .filter((mask) => Number.isInteger(mask) && mask >= -0x80000000 && mask <= 0xffffffff)
+    .map((mask) =>
+      legacySlots.filter(
+        ({ amsId, trayId }) => (mask & (1 << (amsId < 4 ? amsId * 4 + trayId : amsId - 112))) !== 0,
+      ),
+    )
+    .filter((group) => group.length > 1);
+}
+export function summarize(raw, refill = amsRefillReport(raw.print)) {
   const p = raw.print ?? {};
+  const ams = array(p.ams?.ams).map((unit) => ({
+    id: String(unit.id),
+    humidity: number(unit.humidity_raw),
+    humidityLevel: number(unit.humidity),
+    temperature: number(unit.temp),
+    trays: array(unit.tray).map((tray) => ({
+      id: String(tray.id),
+      type: tray.tray_type || '',
+      name: tray.tray_sub_brands || tray.tray_type || 'Trống',
+      color: /^[\dA-Fa-f]{8}$/.test(tray.tray_color ?? '')
+        ? `#${tray.tray_color.slice(0, 6)}`
+        : '#70777d',
+      remaining:
+        number(tray.remain) !== null && Number(tray.remain) >= 0 ? Number(tray.remain) : null,
+      weight: number(tray.tray_weight),
+      nozzleMin: number(tray.nozzle_temp_min),
+      nozzleMax: number(tray.nozzle_temp_max),
+    })),
+  }));
   return {
     status: typeof p.gcode_state === 'string' ? p.gcode_state : 'UNKNOWN',
     task: p.subtask_name || null,
@@ -45,24 +110,7 @@ export function summarize(raw) {
     hms: array(p.hms)
       .filter(object)
       .map((item) => ({ attr: item.attr, code: item.code })),
-    ams: array(p.ams?.ams).map((unit) => ({
-      id: String(unit.id),
-      humidity: number(unit.humidity_raw),
-      humidityLevel: number(unit.humidity),
-      temperature: number(unit.temp),
-      trays: array(unit.tray).map((tray) => ({
-        id: String(tray.id),
-        type: tray.tray_type || '',
-        name: tray.tray_sub_brands || tray.tray_type || 'Trống',
-        color: /^[\dA-Fa-f]{8}$/.test(tray.tray_color ?? '')
-          ? `#${tray.tray_color.slice(0, 6)}`
-          : '#70777d',
-        remaining:
-          number(tray.remain) !== null && Number(tray.remain) >= 0 ? Number(tray.remain) : null,
-        weight: number(tray.tray_weight),
-        nozzleMin: number(tray.nozzle_temp_min),
-        nozzleMax: number(tray.nozzle_temp_max),
-      })),
-    })),
+    ams,
+    amsRefillGroups: amsRefillGroups(refill, ams),
   };
 }

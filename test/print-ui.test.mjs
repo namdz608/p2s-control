@@ -342,6 +342,27 @@ test('manual print preserves the project filament positions when selecting more 
   assert.deepEqual(Array.from(mapping), [1, -1, -1, 3]);
 });
 
+test('print setup displays the printer-reported backup for the selected starting tray', async () => {
+  const f = await ui();
+  f.node('#print-source').value = 'ams';
+  f.node('#print-plate').value = '1';
+  f.node('[data-filament="1"]').value = '0';
+  vm.runInContext(
+    `UI.selectedProject = { plates: [{ number: 1, filaments: [{ id: 1, type: 'PLA' }] }] };
+    UI.printer.ams = [{ id: '0', trays: [{ id: '0', type: 'PLA' }, { id: '3', type: 'PLA' }] }];
+    UI.printer.amsAutoRefill = true; UI.printer.amsRefillGroups = [[{ amsId: 0, trayId: 0 }, { amsId: 0, trayId: 3 }]]; updateMappingSummary();`,
+    f.context,
+  );
+  const summary = f.node('#print-refill-summary');
+  assert.match(summary.textContent, /A1.*A4/);
+  vm.runInContext('UI.printer.amsAutoRefill = false; updateMappingSummary();', f.context);
+  assert.match(summary.textContent, /đang tắt/);
+  assert.doesNotMatch(summary.textContent, /A4/);
+  f.node('#print-source').value = 'external';
+  vm.runInContext('updateMappingSummary();', f.context);
+  assert.equal(summary.hidden, true);
+});
+
 test('print setup swaps the preview to the image of the selected plate', async () => {
   const f = await ui();
   f.node('#print-dialog').showModal = () => {};
