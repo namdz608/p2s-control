@@ -277,6 +277,30 @@ test('manual individual print allows an unconfigured tray while clearly showing 
   assert.match(button, /Chưa khai báo/);
 });
 
+test('manual print explains why no tray can be selected for a PETG plate on a PLA-only AMS', async () => {
+  const f = await ui();
+  f.node('#print-source').value = 'ams';
+  f.node('#print-plate').value = '5';
+  f.node('#print-mapping-mode').value = 'manual';
+  vm.runInContext(
+    `UI.selectedProject = { name: 'Disk-Shooter-UNITY-P2S-PLA', plates: [{ number: 5, filamentCount: 5, filaments: [{ id: 5, type: 'PETG', color: '#00FFFF', grams: 24.6 }] }] }; UI.printer.ams = [{ id: '0', trays: ['#000000', '#C1C1C1', '#000000', '#C1C1C1'].map((color, id) => ({ id: String(id), type: 'PLA', color })) }]; renderMapping();`,
+    f.context,
+  );
+  const mapping = f.node('#print-mapping');
+  const buttons = () => [
+    ...mapping.innerHTML.matchAll(/<button\b[^>]*data-print-tray="\d+"[^>]*>/g),
+  ];
+  assert.equal(buttons().length, 4);
+  for (const [button] of buttons()) assert.match(button, /\bdisabled\b/);
+  assert.match(mapping.innerHTML, /Chưa có khay phù hợp với PETG/);
+  assert.match(mapping.innerHTML, /khai báo PETG.*slice lại plate/i);
+  assert.doesNotMatch(mapping.innerHTML, /Chọn khay và kiểm tra/);
+
+  vm.runInContext("UI.printer.ams[0].trays[1].type = 'PETG'; renderMapping();", f.context);
+  assert.doesNotMatch(buttons()[1][0], /\bdisabled\b/);
+  assert.doesNotMatch(mapping.innerHTML, /Chưa có khay phù hợp/);
+});
+
 test('manual print reads A2 for filament 4 and explains the selected spool color', async () => {
   const f = await ui();
   f.node('#print-source').value = 'ams';

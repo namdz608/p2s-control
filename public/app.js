@@ -1800,6 +1800,7 @@ function renderMapping() {
           const sameMaterial = (tray) =>
             Boolean(tray.type) && tray.type.toUpperCase() === filament.type.toUpperCase();
           const compatible = (tray) => sameMaterial(tray) && (!color || tray.color === color);
+          const canChooseManually = (tray) => !tray.type || sameMaterial(tray);
           const requested =
             namedSlot && plate.filaments.length === 1 ? Number(namedSlot[1]) - 1 : null;
           const candidates = color
@@ -1820,12 +1821,17 @@ function renderMapping() {
             hint = `AMS ${Math.floor(requested / 4) + 1} · A${(requested % 4) + 1} chưa khai báo vật liệu. Khai báo ${filament.type} · ${materialColorLabel(color)} cho khay này trên máy in.`;
           else if (requestedTray && !compatible(requestedTray))
             hint = `${requestedTray.label} trong tên tệp không khớp màu hoặc loại nhựa; kiểm tra cuộn thực tế trước khi chọn khay.`;
-          if (!automatic)
-            hint = `Bấm một nút A1, A2, A3 hoặc A4 để chọn khay in. Kiểm tra đã nạp đúng cuộn ${filament.type} vào khay đã chọn.`;
+          const noManualTray = !automatic && !trays.some(canChooseManually);
+          if (!automatic) {
+            if (!trays.length) hint = 'Chưa có dữ liệu khay AMS từ máy in. Kiểm tra kết nối AMS.';
+            else if (noManualTray)
+              hint = `Chưa có khay phù hợp với ${filament.type}. Nạp cuộn ${filament.type} và khai báo ${filament.type} cho khay trên máy in. Nếu muốn dùng loại nhựa đang nạp, hãy slice lại plate với loại nhựa đó.`;
+            else hint = `Chọn khay và kiểm tra đã nạp đúng cuộn ${filament.type}.`;
+          }
           const controls = automatic
             ? `<select data-filament="${filament.id}" aria-label="Chọn khay in cho filament ${filament.id}" required><option value="">Chọn khay AMS đúng màu và vật liệu</option>${trays.map((tray) => `<option value="${tray.value}" ${selected?.value === tray.value ? 'selected' : ''} ${compatible(tray) ? '' : 'disabled'}>${escape(`${tray.label} · ${tray.type ? `${tray.type} · ${materialColorLabel(tray.color)}` : 'Chưa khai báo vật liệu'}`)}</option>`).join('')}</select>`
-            : `<input type="hidden" data-filament="${filament.id}" value="" /><div class="tray-options" role="group" aria-label="Khay in cho filament ${filament.id}">${trays.map((tray) => `<button type="button" class="tray-choice" data-print-tray="${tray.value}" data-tray-filament="${filament.id}" aria-pressed="false" aria-label="Chọn khay A${(tray.value % 4) + 1} · AMS ${Math.floor(tray.value / 4) + 1}" ${!tray.type || sameMaterial(tray) ? '' : 'disabled'}><strong>A${(tray.value % 4) + 1}</strong><span>AMS ${Math.floor(tray.value / 4) + 1}</span><span>${escape(tray.type || 'Chưa khai báo')}</span>${tray.type ? `<span>${escape(materialColorLabel(tray.color))}</span>` : ''}</button>`).join('')}</div>`;
-          return `<div class="tray-picker"><span>Chọn khay in · Filament ${filament.id}</span><span class="field-help">${escape(filament.type)}${filament.grams ? ` · ${filament.grams} g` : ''} · ${color ? `<i class="tiny-dot" style="background:${color}"></i> ` : ''}Màu trong tệp: ${escape(materialColorLabel(color))}</span>${controls}<span class="field-help">${escape(hint)}</span></div>`;
+            : `<input type="hidden" data-filament="${filament.id}" value="" /><div class="tray-options" role="group" aria-label="Khay in cho filament ${filament.id}">${trays.map((tray) => `<button type="button" class="tray-choice" data-print-tray="${tray.value}" data-tray-filament="${filament.id}" aria-pressed="false" aria-label="Chọn khay A${(tray.value % 4) + 1} · AMS ${Math.floor(tray.value / 4) + 1}" ${canChooseManually(tray) ? '' : 'disabled'}><strong>A${(tray.value % 4) + 1}</strong><span>AMS ${Math.floor(tray.value / 4) + 1}</span><span>${escape(tray.type || 'Chưa khai báo')}</span>${tray.type ? `<span>${escape(materialColorLabel(tray.color))}</span>` : ''}</button>`).join('')}</div>`;
+          return `<div class="tray-picker"><span>Chọn khay in · Filament ${filament.id}</span><span class="field-help">${escape(filament.type)}${filament.grams ? ` · ${filament.grams} g` : ''} · ${color ? `<i class="tiny-dot" style="background:${color}"></i> ` : ''}Màu trong tệp: ${escape(materialColorLabel(color))}</span>${controls}<span class="field-help${noManualTray ? ' form-error' : ''}">${escape(hint)}</span></div>`;
         })
         .join('')
     : '<p class="field-help">Đảm bảo cuộn ngoài đúng loại vật liệu đã slice. Plate nhiều vật liệu cần sử dụng AMS.</p>';
