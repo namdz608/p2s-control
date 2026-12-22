@@ -138,6 +138,10 @@ export class PrinterController {
       res.status(202).json({ ok: true, filamentChange: result });
       return;
     }
+    if (req.body?.type === 'amsAutoRefill') {
+      res.json({ ok: true, amsAutoRefill: result });
+      return;
+    }
     res.status(202).json({ ok: true, message: 'Đã gửi yêu cầu. Chờ máy in cập nhật trạng thái.' });
   };
 }

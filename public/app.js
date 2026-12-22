@@ -53,11 +53,12 @@ const UI = {
   queue: { active: false, status: 'idle', items: [] },
   queueSubmitting: false,
   timer: null,
-  loading: false,
+  loading: null,
   camera: false,
   selectedProject: null,
   temperature: null,
   materialsKey: '',
+  changingAmsAutoRefill: false,
   filamentSubmitting: false,
   filamentMode: 'change',
   toastTimer: null,
@@ -151,9 +152,13 @@ async function showApp() {
     if (!document.hidden) loadState().catch(() => {});
   }, 3000);
 }
-async function loadState() {
-  if (UI.loading) return;
-  UI.loading = true;
+function loadState() {
+  UI.loading ??= fetchState().finally(() => {
+    UI.loading = null;
+  });
+  return UI.loading;
+}
+async function fetchState() {
   try {
     const data = await api('/printer');
     UI.settings = data.settings;
@@ -170,6 +175,7 @@ async function loadState() {
       disableControls();
       renderPrintControls();
       renderFilamentChange();
+      renderAmsAutoRefill();
       $('#connection-banner').hidden = false;
       $('#banner-title').textContent = 'Mất kết nối với webapp';
       $('#banner-text').textContent =
@@ -177,8 +183,6 @@ async function loadState() {
       $('#banner-action').textContent = 'Thử lại';
     }
     throw error;
-  } finally {
-    UI.loading = false;
   }
 }
 function disableControls() {
@@ -255,6 +259,7 @@ function renderState(events = []) {
   });
   renderPrintControls();
   renderFilamentChange();
+  renderAmsAutoRefill();
   renderHealth();
   renderTimelapse();
   renderUsb();
@@ -832,6 +837,49 @@ async function deleteUsbSelected() {
   } finally {
     UI.usbBusy = false;
     renderUsb();
+  }
+}
+function renderAmsAutoRefill() {
+  const printer = UI.printer;
+  const button = $('#ams-auto-refill-toggle');
+  const status = $('#ams-auto-refill-status');
+  const available =
+    printer.fresh && printer.ams?.length && typeof printer.amsAutoRefill === 'boolean';
+  const pending = UI.changingAmsAutoRefill || printer.amsAutoRefillPending;
+  button.disabled =
+    !available ||
+    Boolean(
+      pending ||
+        printer.configPending ||
+        printer.jobPending ||
+        printer.maintenance?.active ||
+        printer.filamentChange?.active,
+    );
+  button.setAttribute('aria-checked', String(Boolean(available && printer.amsAutoRefill)));
+  status.textContent = !available
+    ? 'Chưa nhận được trạng thái Auto Refill từ AMS.'
+    : pending
+      ? 'Đang chờ P2S xác nhận…'
+      : printer.amsAutoRefill
+        ? 'Đang bật'
+        : 'Đang tắt';
+}
+async function toggleAmsAutoRefill() {
+  if ($('#ams-auto-refill-toggle').disabled) return;
+  UI.changingAmsAutoRefill = true;
+  renderAmsAutoRefill();
+  let result;
+  try {
+    result = await api('/printer/commands', {
+      method: 'POST',
+      body: { type: 'amsAutoRefill', value: !UI.printer.amsAutoRefill },
+    });
+  } finally {
+    await UI.loading?.catch(() => {});
+    if (result) UI.printer.amsAutoRefill = result.amsAutoRefill;
+    await loadState().catch(() => {});
+    UI.changingAmsAutoRefill = false;
+    renderAmsAutoRefill();
   }
 }
 function renderMaterials() {
@@ -1894,6 +1942,7 @@ $('#sidebar-settings').addEventListener('click', openSettings);
 $('#banner-action').addEventListener('click', () => openSettings());
 $('#diagnostics-run').addEventListener('click', action(runDiagnostics));
 $('#system-check').addEventListener('click', action(runSystemCheck));
+$('#ams-auto-refill-toggle').addEventListener('click', action(toggleAmsAutoRefill));
 $('#filament-open').addEventListener('click', () => openFilamentChange());
 $('#filament-purge-open').addEventListener('click', () => openFilamentChange('purge'));
 $('#filament-retract-open').addEventListener('click', () => openFilamentChange('retract'));

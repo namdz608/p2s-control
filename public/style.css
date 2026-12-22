@@ -58,3 +58,5 @@ dialog{background:#1a1f23;color:var(--text);border:1px solid #39424a;border-radi
 .model-views .button[aria-pressed="true"] { border-color: var(--orange); color: var(--orange); }
 #model-dialog .model-angle { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 12px; }
 .model-angle input { min-width: 0; flex: 1; padding: 0; accent-color: var(--orange); }
+
+.ams-auto-refill-card{margin-bottom:20px}.ams-auto-refill-card .toggle{flex:none}

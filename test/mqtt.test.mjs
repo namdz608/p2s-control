@@ -101,6 +101,43 @@ test('real MQTT over TLS authenticates, subscribes, merges deltas, sends command
     );
     await report({ print: { hms: [] } });
     await until(() => printer.snapshot().healthFresh);
+    assert.equal(printer.snapshot().amsAutoRefill, null);
+    const ams = { ams: [{ id: '0', tray: [] }] };
+    await report({ print: { cfg: 'C10053DC99', ams } });
+    await until(() => printer.snapshot().amsAutoRefill === false);
+    for (const [enabled, cfg] of [
+      [true, 'C10057DC99'],
+      [false, 'C10053DC99'],
+    ]) {
+      const change = printer.command({ type: 'amsAutoRefill', value: enabled });
+      const result = change.then(
+        () => 'confirmed',
+        () => 'rejected',
+      );
+      await until(() =>
+        commands.some((payload) => payload.print?.auto_switch_filament === enabled),
+      );
+      const option = commands.find(
+        (payload) => payload.print?.auto_switch_filament === enabled,
+      ).print;
+      assert.equal(option.command, 'print_option');
+      assert.deepEqual(Object.keys(option).sort(), [
+        'auto_switch_filament',
+        'command',
+        'sequence_id',
+      ]);
+      await assert.rejects(
+        printer.command({ type: 'amsAutoRefill', value: !enabled }),
+        /đang cập nhật/i,
+      );
+      await report({ print: { command: 'print_option', result: 'success' } });
+      assert.equal(printer.snapshot().amsAutoRefill, !enabled);
+      assert.equal(printer.snapshot().amsAutoRefillPending, true);
+      await report({ print: { command: 'push_status', cfg } });
+      assert.equal(await result, 'confirmed');
+      assert.equal(await change, enabled);
+      assert.equal(printer.snapshot().amsAutoRefill, enabled);
+    }
     assert.equal(printer.snapshot().nozzle.current, 220);
     assert.ok(value.fingerprint);
     await printer.command({ type: 'pause' });

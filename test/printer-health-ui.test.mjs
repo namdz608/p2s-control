@@ -14,12 +14,15 @@ async function fixture() {
         disabled: false,
         dataset: {},
         listeners: {},
+        attributes: {},
         checked: true,
         classList: { toggle() {} },
         addEventListener(type, listener) {
           this.listeners[type] = listener;
         },
-        setAttribute() {},
+        setAttribute(name, value) {
+          this.attributes[name] = value;
+        },
         removeAttribute() {},
         showModal() {
           this.open = true;
@@ -40,6 +43,40 @@ async function fixture() {
   );
   return { node, context, source };
 }
+
+test('AMS refill switch waits for the printer and uses the confirmed setting', async () => {
+  const f = await fixture();
+  vm.runInContext(
+    `calls = []; UI.printer.ams = [{ id: '0' }]; UI.printer.amsAutoRefill = false;
+    api = (url, options) => new Promise(resolve => { calls.push({ url, body: options.body }); respond = resolve; });
+    loadState = async () => {}; renderAmsAutoRefill();`,
+    f.context,
+  );
+  const button = f.node('#ams-auto-refill-toggle');
+  assert.equal(button.disabled, false);
+  assert.equal(button.attributes['aria-checked'], 'false');
+  const update = vm.runInContext('toggleAmsAutoRefill()', f.context);
+  assert.equal(button.disabled, true);
+  assert.equal(button.attributes['aria-checked'], 'false');
+  await vm.runInContext('toggleAmsAutoRefill()', f.context);
+  assert.deepEqual(JSON.parse(vm.runInContext('JSON.stringify(calls)', f.context)), [
+    { url: '/printer/commands', body: { type: 'amsAutoRefill', value: true } },
+  ]);
+  vm.runInContext(
+    `UI.loading = new Promise(resolve => { finishPoll = () => { UI.loading = null; UI.printer.amsAutoRefill = false; resolve(); }; });`,
+    f.context,
+  );
+  vm.runInContext('respond({ amsAutoRefill: true })', f.context);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(button.disabled, true);
+  vm.runInContext('finishPoll()', f.context);
+  await update;
+  assert.equal(button.attributes['aria-checked'], 'true');
+  assert.equal(button.disabled, false);
+  vm.runInContext('UI.printer.fresh = false; renderAmsAutoRefill();', f.context);
+  assert.equal(button.disabled, true);
+  assert.match(f.node('#ams-auto-refill-status').textContent, /chưa nhận/i);
+});
 
 test('health page renders specific faults safely and labels stale reports explicitly', async () => {
   const f = await fixture();

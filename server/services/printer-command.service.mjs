@@ -45,6 +45,10 @@ export function makeCommand(input, sequence, status) {
     case 'stop':
       if (!isBusy(status)) throw new AppError('Máy hiện không có tác vụ để dừng.', 409);
       return print('stop');
+    case 'amsAutoRefill':
+      if (typeof input.value !== 'boolean')
+        throw new AppError('Trạng thái tự chuyển cuộn phải là bật hoặc tắt.');
+      return { print: { ...print('print_option').print, auto_switch_filament: input.value } };
     case 'light':
       if (typeof input.value !== 'boolean') throw new AppError('Trạng thái đèn không hợp lệ.');
       return {

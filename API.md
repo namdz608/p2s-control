@@ -22,7 +22,7 @@ Base URL: `/api/v1`. Các phản hồi JSON giữ định dạng hiện có; cam
 | Máy in | GET | `/api/v1/printer/config` | `200`, cấu hình công khai không chứa Access Code |
 | Máy in | PUT | `/api/v1/printer/config` | `200`, cấu hình sau khi lưu và khởi tạo kết nối |
 | Máy in | POST | `/api/v1/printer/reconnect` | `200 { "ok": true }`, yêu cầu kết nối lại |
-| Máy in | POST | `/api/v1/printer/commands` | `202 { "ok": true, "message": "..." }` |
+| Máy in | POST | `/api/v1/printer/commands` | `202` khi gửi lệnh hoặc `200` khi P2S xác nhận trạng thái Auto Refill |
 | Máy in | POST | `/api/v1/printer/diagnostics` | `200`, kết quả kiểm tra và `lastCheck` |
 | Tệp in | GET | `/api/v1/projects` | `200`, mảng metadata tệp lưu trên server |
 | Tệp in | POST | `/api/v1/projects` | `201`, metadata tệp `.gcode.3mf` đã kiểm tra |
@@ -84,6 +84,7 @@ Response gồm `configured`, `name`, `host`, `serial`, `hasAccessCode` và `fing
 | `resume` | Không | Máy đang `PAUSE` |
 | `stop` | `confirmed: true` | Máy có tác vụ đang chạy/chuẩn bị/tạm dừng |
 | `light` | `value: boolean` | Có kết nối và dữ liệu mới |
+| `amsAutoRefill` | `value: boolean` | P2S có AMS và đã báo trạng thái Auto Refill |
 | `speed` | `value: 1..4`, số nguyên | Có tác vụ in; 1 êm ái, 2 tiêu chuẩn, 3 thể thao, 4 tối đa |
 | `nozzle` | `value: 0..300`, số nguyên; `confirmed: true` nếu >0 | Nhiệt độ °C; 0 tắt gia nhiệt |
 | `bed` | `value: 0..110`, số nguyên; `confirmed: true` nếu >0 | Nhiệt độ °C; 0 tắt gia nhiệt |
@@ -94,6 +95,8 @@ Response gồm `configured`, `name`, `host`, `serial`, `hasAccessCode` và `fing
 ```
 
 Mọi lệnh bị chặn khi mất kết nối, dữ liệu quá cũ, đang đổi cấu hình hoặc đang gửi tác vụ in. Không có endpoint gửi G-code tùy ý.
+
+Lệnh `amsAutoRefill` trả `200 { "ok": true, "amsAutoRefill": true }` hoặc `false` theo trạng thái P2S xác nhận. Nếu máy chưa xác nhận, API trả `504`. `GET /api/v1/printer` trả `printer.amsAutoRefill` là trạng thái từ máy hoặc `null` khi chưa biết, và `printer.amsAutoRefillPending` cho biết đang chờ xác nhận.
 
 ### Báo lỗi, kiểm tra và hiệu chuẩn
 

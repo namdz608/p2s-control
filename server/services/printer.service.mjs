@@ -33,6 +33,7 @@ const trackedFields = [
   'nozzle_target_temper',
   'bed_temper',
   'ams_status',
+  'amsAutoRefill',
   'extruder_state',
   'extruder_info',
 ];
@@ -45,7 +46,7 @@ function validField(field, value) {
     return (
       Array.isArray(value) && value.every((item) => item && uint32(item.attr) && uint32(item.code))
     );
-  if (field === 'sdcard') return typeof value === 'boolean';
+  if (field === 'sdcard' || field === 'amsAutoRefill') return typeof value === 'boolean';
   if (field === 'ams_status') return uint32(value) && value <= 0xffff;
   if (field === 'extruder_state') return uint32(value) && (value & 15) === 1;
   if (field === 'extruder_info')
@@ -70,6 +71,7 @@ export class PrinterService {
     this.generation = 0;
     this.jobPending = false;
     this.configPending = false;
+    this.amsAutoRefillPending = false;
     this.maintenance = new PrinterMaintenanceService(this);
     this.filamentChange = new PrinterFilamentService(this);
     this.reportWaiters = new Set();
@@ -105,6 +107,11 @@ export class PrinterService {
         Date.now() - this.lastReport < this.freshnessMs,
       jobPending: this.jobPending,
       configPending: this.configPending,
+      amsAutoRefill:
+        this.connection === 'connected'
+          ? (this.fieldReports.get('amsAutoRefill')?.value ?? null)
+          : null,
+      amsAutoRefillPending: this.amsAutoRefillPending,
       maintenance: this.maintenance.snapshot(),
       filamentChange: this.filamentChange.snapshot(),
       fieldFresh,
@@ -118,23 +125,36 @@ export class PrinterService {
         409,
       );
   }
-  recordTelemetry(delta) {
-    this.lastReport = Date.now();
-    this.message = 'Đang nhận dữ liệu từ máy in.';
+  recordTelemetry(delta, telemetry = true) {
+    const at = Date.now();
+    if (telemetry) {
+      this.lastReport = at;
+      this.message = 'Đang nhận dữ liệu từ máy in.';
+    }
     const version = ++this.reportVersion;
     const fields = { ...delta };
+    if (Object.hasOwn(delta, 'cfg')) {
+      // Bambu Studio reads the current Auto Refill setting from bit 18 of print.cfg.
+      fields.amsAutoRefill =
+        typeof delta.cfg === 'string' && /^[0-9a-f]{1,32}$/i.test(delta.cfg)
+          ? Boolean(BigInt(`0x${delta.cfg}`) & (1n << 18n))
+          : null;
+    } else delete fields.amsAutoRefill;
     const extruder = delta.device?.extruder;
     if (extruder && Object.hasOwn(extruder, 'state')) fields.extruder_state = extruder.state;
     if (extruder && Object.hasOwn(extruder, 'info')) fields.extruder_info = extruder.info;
     for (const field of trackedFields) {
       if (!Object.hasOwn(fields, field)) continue;
       if (validField(field, fields[field]))
-        this.fieldReports.set(field, { at: this.lastReport, version });
+        this.fieldReports.set(field, { at, version, value: fields[field] });
       else this.fieldReports.delete(field);
     }
     for (const waiter of this.reportWaiters)
       if (
-        waiter.fields.every((field) => (this.fieldReports.get(field)?.version || 0) > waiter.since)
+        waiter.fields.every(
+          (field) => (this.fieldReports.get(field)?.version || 0) > waiter.since,
+        ) &&
+        waiter.matches()
       )
         waiter.finish();
   }
@@ -226,7 +246,8 @@ export class PrinterService {
               'print_error',
               'sdcard',
             ].some((key) => key in report.print);
-          if (telemetry) this.recordTelemetry(report.print);
+          if (telemetry || Object.hasOwn(report.print ?? {}, 'cfg'))
+            this.recordTelemetry(report.print, Boolean(telemetry));
           this.maintenance.observe(report);
           void this.filamentChange.observe(report).catch(() => this.filamentChange.interrupt());
           const status = summarize(this.raw).status;
@@ -326,13 +347,14 @@ export class PrinterService {
   async pushall() {
     await this.publish({ pushing: { sequence_id: String(++this.sequence), command: 'pushall' } });
   }
-  async refreshStatus(timeoutMs = 10000, fields = healthFields) {
+  async refreshStatus(timeoutMs = 10000, fields = healthFields, matches = () => true) {
     if (!this.config.get()) throw new AppError('Chưa cấu hình máy in.', 409);
     if (this.configPending) throw new AppError('Đang thay đổi kết nối máy in.', 409);
     return new Promise((resolve, reject) => {
       let timer;
       const waiter = {
         fields,
+        matches,
         since: this.reportVersion,
         finish: (error) => {
           clearTimeout(timer);
@@ -389,6 +411,7 @@ export class PrinterService {
         );
     }
     const payload = makeCommand(input, ++this.sequence, summarize(this.raw).status);
+    if (input.type === 'amsAutoRefill') return this.setAmsAutoRefill(payload, input.value);
     if (input.type === 'calibration' || input.type === 'systemCheck') {
       this.maintenance.begin(payload.print.sequence_id);
       try {
@@ -410,6 +433,38 @@ export class PrinterService {
       bed: 'đổi nhiệt bàn in',
     };
     this.event(`Đã gửi yêu cầu ${names[input.type]}. Chờ máy in cập nhật trạng thái.`);
+  }
+  async setAmsAutoRefill(payload, enabled) {
+    if (this.amsAutoRefillPending)
+      throw new AppError('Đang cập nhật chế độ tự chuyển cuộn. Vui lòng đợi.', 409);
+    const state = this.snapshot();
+    if (!state.ams.length || state.amsAutoRefill === null)
+      throw new AppError('Chưa nhận được trạng thái tự chuyển cuộn từ AMS.', 409);
+    if (state.amsAutoRefill === enabled) return enabled;
+
+    this.amsAutoRefillPending = true;
+    const generation = this.generation;
+    let retry;
+    try {
+      await this.publish(payload);
+      if (generation !== this.generation)
+        throw new AppError('Kết nối máy in đã thay đổi trong lúc cập nhật.', 409);
+      retry = setTimeout(() => this.pushall().catch(() => {}), 2500);
+      await this.refreshStatus(
+        7500,
+        ['amsAutoRefill'],
+        () => this.fieldReports.get('amsAutoRefill')?.value === enabled,
+      );
+      this.event(`Đã ${enabled ? 'bật' : 'tắt'} chế độ tự chuyển cuộn AMS.`);
+      return enabled;
+    } catch (error) {
+      if (error.status === 504)
+        throw new AppError('P2S chưa xác nhận thay đổi chế độ tự chuyển cuộn.', 504);
+      throw error;
+    } finally {
+      clearTimeout(retry);
+      this.amsAutoRefillPending = false;
+    }
   }
   async close() {
     this.generation++;
