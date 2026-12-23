@@ -50,7 +50,7 @@ pub fn number(value: &Value) -> Option<f64> {
 }
 
 /// Emit whole numbers without a fraction, as JSON.stringify does.
-fn js_number(value: Option<f64>) -> Value {
+pub fn js_number(value: Option<f64>) -> Value {
     match value {
         None => Value::Null,
         Some(n) if n.fract() == 0.0 && n.abs() < 9_007_199_254_740_992.0 => json!(n as i64),

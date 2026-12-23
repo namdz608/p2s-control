@@ -1,3 +1,5 @@
+pub mod archive;
+pub mod collate;
 pub mod command;
 pub mod config_store;
 pub mod error;
@@ -6,8 +8,11 @@ pub mod files;
 pub mod health;
 pub mod maintenance;
 pub mod mqtt;
+pub mod prime_line;
+pub mod print_request;
 pub mod printer;
 pub mod printer_ftp;
 pub mod printer_state;
 pub mod session;
 pub mod tls;
+pub mod xml;
