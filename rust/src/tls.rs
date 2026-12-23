@@ -78,6 +78,12 @@ impl ServerCertVerifier for DeviceVerifier {
     }
 }
 
+/// The HTTP client uses the process-wide provider. Call once before creating it.
+pub fn install_provider() {
+    #[allow(deprecated)]
+    let _ = ring::default_provider().install_default();
+}
+
 /// One config per connection. FTPS data channels share it, so they resume the control session.
 pub fn client(pinned: Option<String>) -> Result<(Arc<ClientConfig>, Arc<DeviceVerifier>), Error> {
     // ring has no post-quantum key exchange, which keeps the ClientHello small for printer firmware.

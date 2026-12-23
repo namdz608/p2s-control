@@ -14,6 +14,7 @@ use tokio::sync::{mpsc, watch, Mutex};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
+pub const MQTT_PORT: u16 = 8883;
 const MAX_REPORT: usize = 1024 * 1024;
 
 #[derive(Debug, PartialEq)]

@@ -752,7 +752,7 @@ impl Printer {
     pub fn recording() -> (Arc<Self>, Arc<Mutex<Vec<Value>>>) {
         let name = format!("p2s-{}", hex::encode(random::<6>().unwrap()));
         let store = ConfigStore::open(&std::env::temp_dir().join(name)).unwrap();
-        let printer = Self::new(Arc::new(store), 8883);
+        let printer = Self::new(Arc::new(store), crate::mqtt::MQTT_PORT);
         let sent = Arc::new(Mutex::new(Vec::new()));
         {
             let mut inner = printer.lock();
