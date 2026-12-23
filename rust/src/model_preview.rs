@@ -17,6 +17,7 @@ const MODEL_LIMIT: u64 = 512 << 20;
 const PART_LIMIT: u64 = 256 << 20;
 const SOURCE_VALUES: usize = 9_000_000;
 const PREVIEW_INDICES: usize = 65_000 * 3;
+const PLATE_FACE_LIMIT: usize = 750_000;
 type Matrix = [f64; 12];
 const IDENTITY: Matrix = [1., 0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0.];
 
@@ -92,15 +93,20 @@ fn preview_mesh(positions: &[f32], indices: Vec<u32>) -> Result<Mesh> {
         }
         mesh = compact(&mesh.positions, coarse);
     }
-    let adapter = VertexDataAdapter::new(typed_to_bytes(&mesh.positions), 12, 0).map_err(|_| invalid())?;
-    let mut reduced = simplify(&mesh.indices, &adapter, PREVIEW_INDICES, 0.01, SimplifyOptions::None, None);
-    if reduced.len() > PREVIEW_INDICES {
-        reduced = sloppy(&mesh, PREVIEW_INDICES)?;
-    }
+    let reduced = reduce_indices(&mesh, PREVIEW_INDICES)?;
     if reduced.is_empty() || reduced.len() > PREVIEW_INDICES {
         return Err(oversized());
     }
     Ok(compact(&mesh.positions, reduced))
+}
+
+fn reduce_indices(mesh: &Mesh, target: usize) -> Result<Vec<u32>> {
+    let adapter = VertexDataAdapter::new(typed_to_bytes(&mesh.positions), 12, 0).map_err(|_| invalid())?;
+    let reduced = simplify(&mesh.indices, &adapter, target, 0.01, SimplifyOptions::None, None);
+    if reduced.is_empty() || reduced.len() > target {
+        return sloppy(mesh, target);
+    }
+    Ok(reduced)
 }
 
 /// The filament covering most of a painted triangle, from the slicer's subdivision code.
@@ -425,10 +431,10 @@ impl Scene {
         let only = (self.colors.len() == 1).then(|| self.colors[0].1.as_str());
         let mut instances = Vec::new();
         for (index, (filament, mesh)) in meshes.iter().enumerate() {
-            self.faces += mesh.indices.len() / 3;
-            if self.instances.len() + instances.len() >= 2000 || self.faces > 750_000 {
+            if self.instances.len() + instances.len() >= 2000 {
                 return Err(oversized());
             }
+            self.faces += mesh.indices.len() / 3;
             let mut instance = json!({ "mesh": start + index, "matrix": transform });
             let painted = self.color(Some(&filament.to_string()));
             if let Some(color) = painted.or(color.as_deref()).or(only) {
@@ -437,6 +443,43 @@ impl Scene {
             instances.push(instance);
         }
         self.instances.append(&mut instances);
+        Ok(())
+    }
+
+    fn fit_face_budget(&mut self) -> Result<()> {
+        if self.faces <= PLATE_FACE_LIMIT {
+            return Ok(());
+        }
+        // Reserve a face for each instance, then scale the rest of each shared mesh
+        // by the same ratio. Counts include every use of the mesh on the plate.
+        let extra_budget = (PLATE_FACE_LIMIT - self.instances.len()) as u64;
+        let extra_faces = (self.faces - self.instances.len()) as u64;
+        for (name, id, part) in &self.meshes {
+            let (_, mesh) = self
+                .documents
+                .get_mut(name)
+                .and_then(|document| document.objects.get_mut(id))
+                .and_then(|object| object.meshes.as_mut())
+                .and_then(|meshes| meshes.get_mut(*part))
+                .ok_or_else(invalid)?;
+            let faces = mesh.indices.len() / 3;
+            let target = 1 + ((faces as u64 - 1) * extra_budget / extra_faces) as usize;
+            if target == faces {
+                continue;
+            }
+            let mut indices = reduce_indices(mesh, target * 3)?;
+            if indices.is_empty() || indices.len() > target * 3 {
+                // Keep a representative set of source faces when the simplifier
+                // cannot meet a tight target for this geometry.
+                indices = (0..target)
+                    .flat_map(|face| {
+                        let start = (face as u64 * faces as u64 / target as u64) as usize * 3;
+                        mesh.indices[start..start + 3].iter().copied()
+                    })
+                    .collect();
+            }
+            *mesh = compact(&mesh.positions, indices);
+        }
         Ok(())
     }
 
@@ -525,6 +568,7 @@ pub fn read_plate_model(path: &Path, plate: u32, only_plate: bool, filaments: &V
     if scene.instances.is_empty() {
         return Err(unavailable());
     }
+    scene.fit_face_budget()?;
     scene.write().map_err(|_| invalid())
 }
 
@@ -602,6 +646,52 @@ mod tests {
         let mesh = preview_mesh(&positions, indices).unwrap();
         assert!(!mesh.indices.is_empty() && mesh.indices.len() <= PREVIEW_INDICES);
         assert!(mesh.indices.iter().all(|index| (*index as usize) < mesh.positions.len() / 3));
+    }
+
+    #[test]
+    fn plate_with_many_copies_fits_the_browser_face_budget() {
+        use std::fmt::Write as _;
+
+        let side = 140;
+        let mut vertices = String::new();
+        let mut triangles = String::new();
+        for y in 0..=side {
+            for x in 0..=side {
+                write!(vertices, "<vertex x='{x}' y='{y}' z='0'/>").unwrap();
+                if x < side && y < side {
+                    let a = y * (side + 1) + x;
+                    let (b, c, d) = (a + 1, a + side + 1, a + side + 2);
+                    write!(
+                        triangles,
+                        "<triangle v1='{a}' v2='{b}' v3='{c}'/><triangle v1='{b}' v2='{d}' v3='{c}'/>"
+                    )
+                    .unwrap();
+                }
+            }
+        }
+        let count = 20;
+        let build: String = (0..count)
+            .map(|copy| format!("<item objectid='1' transform='1 0 0 0 1 0 0 0 1 {copy} 0 0'/>"))
+            .collect();
+        let root = format!(
+            "<model><resources><object id='1'><mesh><vertices>{vertices}</vertices>\
+            <triangles>{triangles}</triangles></mesh></object></resources><build>{build}</build></model>"
+        );
+        let colors = json!([{ "id": 1, "color": "#112233" }]);
+        let model = read(&[(ROOT, root.as_bytes())], 1, true, colors).unwrap();
+        let instances = model["instances"].as_array().unwrap();
+        let meshes = model["meshes"].as_array().unwrap();
+        assert_eq!(instances.len(), count);
+        assert_eq!(meshes.len(), 1, "copies keep sharing the same geometry");
+        for (copy, instance) in instances.iter().enumerate() {
+            assert_eq!(instance["mesh"], 0);
+            assert_eq!(instance["matrix"][9].as_f64(), Some(copy as f64));
+            assert_eq!(instance["color"], "#112233");
+        }
+        let indices = meshes[0]["indices"].as_array().unwrap();
+        let vertices = meshes[0]["positions"].as_array().unwrap().len() / 3;
+        assert!(!indices.is_empty() && indices.len() / 3 * count <= 750_000);
+        assert!(indices.iter().all(|index| index.as_u64().unwrap() < vertices as u64));
     }
 
     #[test]
