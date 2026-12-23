@@ -92,7 +92,7 @@ impl Library {
         inner.event(format!("Hàng đợi đã dừng: {message}"), "error");
     }
 
-    fn plan_queue(&self) -> Result<Vec<Item>> {
+    fn plan_queue(&self, timelapse: Option<&Value>) -> Result<Vec<Item>> {
         let state = {
             let inner = self.printer.lock();
             inner.assert_ready()?;
@@ -121,7 +121,7 @@ impl Library {
                 items.push(Item {
                     id: text(&project["id"]),
                     name: text(&project["name"]),
-                    request: automatic_print_input(project, &plate, &state)?,
+                    request: automatic_print_input(project, &plate, &state, timelapse)?,
                     plate: plate["number"].clone(),
                     status: "pending",
                 });
@@ -159,7 +159,7 @@ impl Library {
             inner.queue_token
         };
         *queue = Queue::default();
-        match self.plan_queue() {
+        match self.plan_queue(input.get("timelapse")) {
             Ok(items) => queue.items = items,
             Err(error) => {
                 self.fail_queue(&mut queue, &error.message);

@@ -68,6 +68,10 @@ pub fn build_print_request(project: &Value, input: &Value, state: &Value) -> Res
         Some(Some("manual")) => true,
         _ => return Err(AppError::bad("Cách chọn khay không hợp lệ.")),
     };
+    let timelapse = match input.get("timelapse") {
+        None => false,
+        Some(choice) => choice.as_bool().ok_or_else(|| AppError::bad("Chọn bật hoặc tắt quay timelapse."))?,
+    };
     let filaments = list(&plate["filaments"]);
     let mut mapping = Vec::new();
     if use_ams {
@@ -100,7 +104,7 @@ pub fn build_print_request(project: &Value, input: &Value, state: &Value) -> Res
         "flow_cali": true,
         "vibration_cali": true,
         "layer_inspect": false,
-        "timelapse": false,
+        "timelapse": timelapse,
         "profile_id": "0",
         "project_id": "0",
         "subtask_id": "0",
@@ -109,7 +113,12 @@ pub fn build_print_request(project: &Value, input: &Value, state: &Value) -> Res
 }
 
 /// Picks trays without asking: by an AMS1… suffix in the name, else only an unambiguous match.
-pub fn automatic_print_input(project: &Value, plate: &Value, state: &Value) -> Result<Value> {
+pub fn automatic_print_input(
+    project: &Value,
+    plate: &Value,
+    state: &Value,
+    timelapse: Option<&Value>,
+) -> Result<Value> {
     static SUFFIX: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)(?:^|[-_\s])AMS(\d+)(?:$|[-_\s])").unwrap());
     let trays: Vec<(i64, &Value)> = list(&state["ams"])
@@ -142,7 +151,11 @@ pub fn automatic_print_input(project: &Value, plate: &Value, state: &Value) -> R
             }
         }
     }
-    let input = json!({ "plate": plate["number"], "useAms": true, "mapping": mapping, "confirmed": true });
+    let mut input =
+        json!({ "plate": plate["number"], "useAms": true, "mapping": mapping, "confirmed": true });
+    if let Some(choice) = timelapse {
+        input["timelapse"] = choice.clone();
+    }
     build_print_request(project, &input, state)?;
     Ok(input)
 }
@@ -200,11 +213,32 @@ mod tests {
     }
 
     #[test]
+    fn asks_for_a_timelapse_only_when_requested() {
+        let single = |choice: Option<Value>| {
+            let mut input = input(0);
+            if let Some(choice) = choice {
+                input["timelapse"] = choice;
+            }
+            build_print_request(&project(), &input, &state()).map(|r| r["print"]["timelapse"].clone())
+        };
+        assert_eq!(single(Some(json!(true))).unwrap(), true);
+        assert_eq!(single(Some(json!(false))).unwrap(), false);
+        assert_eq!(single(None).unwrap(), false);
+        assert!(single(Some(json!("true"))).unwrap_err().message.contains("timelapse"));
+        assert!(single(Some(Value::Null)).is_err());
+        let (project, state) = (project(), state());
+        let queued =
+            |choice: Value| automatic_print_input(&project, &project["plates"][0], &state, Some(&choice));
+        assert_eq!(queued(json!(true)).unwrap()["timelapse"], true);
+        assert!(queued(json!("yes")).unwrap_err().message.contains("timelapse"));
+    }
+
+    #[test]
     fn automatic_choice_must_be_unambiguous() {
         let choose = |name: &str, state: &Value| {
             let mut project = project();
             project["name"] = json!(name);
-            automatic_print_input(&project, &project["plates"][0], state).map(|i| i["mapping"].clone())
+            automatic_print_input(&project, &project["plates"][0], state, None).map(|i| i["mapping"].clone())
         };
         assert_eq!(choose("Vỏ", &state()).unwrap(), json!([-1, 0]));
         assert_eq!(choose("Vỏ-AMS1", &state()).unwrap(), json!([-1, 0]));
