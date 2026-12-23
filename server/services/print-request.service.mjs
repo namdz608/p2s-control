@@ -12,6 +12,8 @@ export function buildPrintRequest(project, input, state) {
   if (typeof input.useAms !== 'boolean') throw new AppError('Chọn nguồn vật liệu.');
   if (input.mappingMode !== undefined && !['auto', 'manual'].includes(input.mappingMode))
     throw new AppError('Cách chọn khay không hợp lệ.');
+  if (input.timelapse !== undefined && typeof input.timelapse !== 'boolean')
+    throw new AppError('Chọn bật hoặc tắt quay timelapse.');
   let mapping = [];
   if (input.useAms) {
     mapping = input.mapping;
@@ -60,7 +62,7 @@ export function buildPrintRequest(project, input, state) {
       flow_cali: true,
       vibration_cali: true,
       layer_inspect: false,
-      timelapse: false,
+      timelapse: input.timelapse === true,
       profile_id: '0',
       project_id: '0',
       subtask_id: '0',

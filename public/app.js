@@ -1667,7 +1667,10 @@ async function startPrintQueue() {
   $('#queue-error').textContent = '';
   renderPrintControls();
   try {
-    UI.queue = await api('/projects/queue/start', { method: 'POST', body: { confirmed: true } });
+    UI.queue = await api('/projects/queue/start', {
+      method: 'POST',
+      body: { confirmed: true, timelapse: $('#queue-timelapse').checked },
+    });
     toast('Đã tạo hàng đợi. Máy sẽ in lần lượt từng tệp.');
     await loadState();
   } catch (error) {
@@ -2413,6 +2416,7 @@ $('#print-form').addEventListener('submit', async (event) => {
         mappingMode:
           $('#print-source').value === 'ams' ? $('#print-mapping-mode').value : undefined,
         mapping,
+        timelapse: $('#print-timelapse').checked,
         confirmed: $('#print-confirmation').checked,
       },
     });

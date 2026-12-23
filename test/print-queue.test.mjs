@@ -86,6 +86,30 @@ test('one action queues every file by numeric name and waits for actual matching
   }
 });
 
+test('the timelapse choice applies to every print in the queue', async () => {
+  const f = fixture();
+  try {
+    await f.queue.start({ confirmed: true, timelapse: true });
+    await settle(f.queue);
+    for (let n = 1; n <= 2; n++) {
+      f.printer.jobPending = false;
+      Object.assign(f.state, { status: 'RUNNING', task: `0${n}-Part-AMS${n}` });
+      await f.queue.tick();
+      Object.assign(f.state, { status: 'FINISH' });
+      await f.queue.tick();
+    }
+    assert.deepEqual(
+      f.sent.map((payload) => payload.print.timelapse),
+      [true, true, true],
+    );
+  } finally {
+    f.queue.cancel();
+  }
+  const invalid = fixture();
+  await assert.rejects(invalid.queue.start({ confirmed: true, timelapse: 'yes' }), /timelapse/);
+  assert.equal(invalid.sent.length, 0);
+});
+
 test('queue checks all files before sending and clearly reports missing storage', async () => {
   const f = fixture({ sdcard: false });
   assert.ok(f.queue, 'server must provide a print queue');

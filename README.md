@@ -89,7 +89,9 @@ Với domain và reverse proxy HTTPS riêng, proxy về `http://127.0.0.1:3080`,
 
 ## Dữ liệu và vận hành
 
-Timelapse lưu trong `timelapses/` của volume `printer-data`, dùng cùng camera LAN Liveview. Bật **Tự ghi** để app ghi khi nhận trạng thái bản in thực tế; mỗi lượt hàng đợi có video riêng. Tạm dừng in vẫn ghi; mất telemetry không tự kết luận bản in đã kết thúc. Máy hoàn thành, lỗi hoặc đổi tác vụ thì kết thúc bản ghi tự động; dừng timelapse không dừng máy in. Bản ghi thủ công chỉ kết thúc khi bố bấm dừng hoặc đạt giới hạn. App không di chuyển đầu in để lấy góc ảnh, không bật chế độ timelapse native trên máy.
+Timelapse lưu trong `timelapses/` của volume `printer-data`, dùng cùng camera LAN Liveview. Bật **Tự ghi** để app ghi khi nhận trạng thái bản in thực tế; mỗi lượt hàng đợi có video riêng. Tạm dừng in vẫn ghi; mất telemetry không tự kết luận bản in đã kết thúc. Máy hoàn thành, lỗi hoặc đổi tác vụ thì kết thúc bản ghi tự động; dừng timelapse không dừng máy in. Bản ghi thủ công chỉ kết thúc khi bố bấm dừng hoặc đạt giới hạn. App không di chuyển đầu in để lấy góc ảnh.
+
+Ô **Quay timelapse** khi gửi in (bật sẵn, có ở **In riêng** và **In tất cả**) là cách ghi khác: máy in tự quay và lưu MP4 vào thư mục `timelapse` trên USB, xem ở trang **USB**. Video này không nằm trong thư viện timelapse của app.
 
 Mỗi bản ghi giới hạn 24 giờ, 10.000 ảnh hoặc 1 GB ảnh; thư viện tối đa 5 GB/100 bản ghi và luôn yêu cầu ít nhất 128 MB đĩa trống (ghép video cần thêm khoảng trống). Khi đạt giới hạn app dừng ghi và ghép ảnh đã có, không tự xóa video cũ. Cần ít nhất 2 ảnh để ghép. Camera lỗi tạm thời được hiển thị, 5 lần chụp lỗi liên tiếp thì dừng. Nếu tự ghi không khởi động được, app báo lỗi và bố có thể sửa camera rồi bắt đầu thủ công hoặc bật/lưu lại tự ghi.
 

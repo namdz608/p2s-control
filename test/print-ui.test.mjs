@@ -183,6 +183,31 @@ test('file library has one action to start every file and a visible readiness ex
   assert.match(html, /id="queue-status"/);
 });
 
+test('single prints and the queue offer a printer timelapse that is on by default', async () => {
+  const html = await readFile(new URL('../server/views/index.html', import.meta.url), 'utf8');
+  for (const id of ['print-timelapse', 'queue-timelapse'])
+    assert.match(html, new RegExp(`<input type="checkbox" id="${id}" checked`));
+  const source = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+  assert.match(source, /timelapse: \$\('#print-timelapse'\)\.checked/);
+
+  const f = await ui();
+  f.context.sent = [];
+  vm.runInContext(
+    `api = async (url, options) => { sent.push(JSON.stringify([url, options.body])); return { active: true, status: 'preparing', items: [], completed: 0 }; };
+    toast = () => {}; loadState = async () => {}; renderPrintControls = () => {};`,
+    f.context,
+  );
+  for (const checked of [true, false]) {
+    f.node('#queue-timelapse').checked = checked;
+    vm.runInContext('UI.queue = { active: false }', f.context);
+    await vm.runInContext('startPrintQueue()', f.context);
+  }
+  assert.deepEqual(
+    f.context.sent.map((item) => JSON.parse(item)),
+    [true, false].map((timelapse) => ['/projects/queue/start', { confirmed: true, timelapse }]),
+  );
+});
+
 test('each print file card offers a download link to the project file endpoint', async () => {
   const f = await ui();
   await vm.runInContext('loadProjects()', f.context);
