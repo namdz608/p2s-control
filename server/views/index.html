@@ -606,6 +606,11 @@
                   Khay vật liệu lấy theo hậu tố AMS1, AMS2… trong tên tệp. Đóng trang vẫn tiếp tục
                   hàng đợi; khởi động lại server sẽ dừng hàng đợi.
                 </p>
+                <label class="checkbox-label"
+                  ><input type="checkbox" id="queue-timelapse" checked /><span
+                    >Quay timelapse từng bản in, lưu trên USB máy in</span
+                  ></label
+                >
               </div>
               <button id="print-all-button" class="button primary" disabled>
                 <svg><use href="#i-play" /></svg>In tất cả
@@ -1029,6 +1034,11 @@
         <div id="print-mapping" class="print-mapping"></div>
         <p id="print-mapping-summary" class="field-help" role="status" aria-live="polite"></p>
         <p id="print-refill-summary" class="field-help" role="status" hidden></p>
+        <label class="checkbox-label"
+          ><input type="checkbox" id="print-timelapse" checked /><span
+            >Quay timelapse. Máy in tự quay và lưu video vào thư mục timelapse trên USB.</span
+          ></label
+        >
         <label class="checkbox-label"
           ><input type="checkbox" id="print-confirmation" required /><span
             >Tệp đã slice đúng P2S, đầu phun/vật liệu phù hợp, nguồn vật liệu đã chọn được nạp đúng

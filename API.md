@@ -136,10 +136,12 @@ Khi hiệu chuẩn đang hoạt động, in riêng/hàng đợi/đổi cấu hì
   "useAms": true,
   "mappingMode": "manual",
   "mapping": [-1, -1, -1, 0],
+  "timelapse": true,
   "confirmed": true
 }
 ```
 
+- `timelapse: true` yêu cầu máy in tự quay timelapse và lưu MP4 vào `/timelapse` trên USB. Bỏ trường này hoặc gửi `false` thì máy không quay; giá trị khác boolean trả `400`.
 - `plate` lấy từ metadata, không mặc định luôn là plate 1.
 - Với AMS, `mapping` phải dài bằng `filamentCount` của dự án. Vị trí không dùng là `-1` và giá trị khay là `ams_id * 4 + slot_id`.
 - `mappingMode: "manual"` dùng đúng khay đã chọn từ dữ liệu AMS, kể cả khi màu hoặc loại nhựa đã khai báo khác trong tệp hoặc khay chưa khai báo vật liệu. Giao diện nhắc kiểm tra cuộn thực tế trước khi gửi in. `"auto"` hoặc bỏ trường này yêu cầu đúng loại nhựa và kiểm tra màu trước khi gửi. Khay không có trong dữ liệu AMS luôn bị từ chối. Hàng đợi tiếp tục chọn khay tự động.
@@ -149,7 +151,7 @@ Khi hiệu chuẩn đang hoạt động, in riêng/hàng đợi/đổi cấu hì
 
 ### In tất cả theo hàng đợi
 
-`POST /api/v1/projects/queue/start` với `{ "confirmed": true }` xác nhận bắt đầu toàn bộ thư viện trên máy có cơ chế tự dọn bàn. Server kiểm tra toàn bộ tệp/vật liệu trước khi gửi lượt đầu, xếp tên tệp theo số rồi theo số plate. Với plate một filament, hậu tố `AMS1` tương ứng khay 0, `AMS2` tương ứng khay 1…; nếu không có hậu tố, chỉ dùng khay khớp loại/màu duy nhất. Không xác định được khay sẽ trả lỗi trước khi gửi bất kỳ tệp nào.
+`POST /api/v1/projects/queue/start` với `{ "confirmed": true }` xác nhận bắt đầu toàn bộ thư viện trên máy có cơ chế tự dọn bàn. Thêm `"timelapse": true` để máy in quay timelapse cho mọi lượt. Server kiểm tra toàn bộ tệp/vật liệu trước khi gửi lượt đầu, xếp tên tệp theo số rồi theo số plate. Với plate một filament, hậu tố `AMS1` tương ứng khay 0, `AMS2` tương ứng khay 1…; nếu không có hậu tố, chỉ dùng khay khớp loại/màu duy nhất. Không xác định được khay sẽ trả lỗi trước khi gửi bất kỳ tệp nào.
 
 Response và `GET /api/v1/projects/queue` gồm `status`, `active`, `message`, `current` (chỉ số lượt, từ 0), `completed`, `items`. Mỗi item có `id`, `name`, `plate`, `status`, `mapping`. Trạng thái hàng đợi: `idle`, `preparing`, `submitting`, `awaiting_start`, `printing`, `completed`, `failed`, `cancelled`. `/api/v1/printer` cũng trả `queue` để giao diện đồng bộ cùng trạng thái máy.
 

@@ -5,7 +5,7 @@ const activeStatuses = new Set(['preparing', 'submitting', 'awaiting_start', 'pr
 
 // Prefer an explicit AMS1…AMS254 suffix. Otherwise only select an unambiguous
 // material/color match; never silently choose among several compatible spools.
-export function automaticPrintInput(project, plate, state) {
+export function automaticPrintInput(project, plate, state, timelapse) {
   const trays = (state.ams || []).flatMap((unit) =>
     unit.trays
       .filter((tray) => tray.type)
@@ -35,7 +35,7 @@ export function automaticPrintInput(project, plate, state) {
     }
     mapping[filament.id - 1] = candidates[0].slot;
   }
-  const input = { plate: plate.number, useAms: true, mapping, confirmed: true };
+  const input = { plate: plate.number, useAms: true, mapping, timelapse, confirmed: true };
   buildPrintRequest(project, input, state);
   return input;
 }
@@ -109,7 +109,7 @@ export class PrintQueueService {
         [...project.plates]
           .sort((a, b) => a.number - b.number)
           .map((plate) => {
-            const request = automaticPrintInput(project, plate, state);
+            const request = automaticPrintInput(project, plate, state, input.timelapse);
             return {
               id: project.id,
               name: project.name,
