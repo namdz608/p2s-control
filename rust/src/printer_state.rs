@@ -311,7 +311,8 @@ mod tests {
             "device": { "extruder": { "info": [{ "id": 0, "filam_bak": [5] }] } },
         }});
         assert_eq!(groups(&raw), json!([[{ "amsId": 0, "trayId": 0 }, { "amsId": 0, "trayId": 2 }]]));
-        let delta = json!({ "print": { "device": { "extruder": { "info": [{ "id": 0, "filam_bak": [9] }] } } } });
+        let delta =
+            json!({ "print": { "device": { "extruder": { "info": [{ "id": 0, "filam_bak": [9] }] } } } });
         merge_report(&mut raw, &delta);
         assert_eq!(groups(&raw), json!([[{ "amsId": 0, "trayId": 0 }, { "amsId": 0, "trayId": 3 }]]));
         merge_report(&mut raw, &json!({ "print": { "device": { "extruder": { "info": [{ "id": 0 }] } } } }));
@@ -346,7 +347,8 @@ mod tests {
 
     #[test]
     fn active_filament_reads_ams_slot_and_unloaded_state() {
-        let units = json!([{ "id": "0", "trays": [{ "id": "0", "type": "PLA" }, { "id": "1", "type": "PETG" }] }]);
+        let units =
+            json!([{ "id": "0", "trays": [{ "id": "0", "type": "PLA" }, { "id": "1", "type": "PETG" }] }]);
         let at = |info: i64, snow: i64| {
             read_extruder(&json!(1), &json!([{ "id": 0, "info": info, "snow": snow }])).unwrap()
         };
@@ -361,17 +363,23 @@ mod tests {
     #[test]
     fn merge_replaces_arrays_and_blocks_prototype_keys() {
         let mut raw = json!({ "print": { "a": { "x": 1 }, "list": [1, 2] } });
-        merge_report(&mut raw, &json!({ "print": { "a": { "y": 2 }, "list": [{ "__proto__": 1, "z": 3 }] }, "constructor": {} }));
+        merge_report(
+            &mut raw,
+            &json!({ "print": { "a": { "y": 2 }, "list": [{ "__proto__": 1, "z": 3 }] }, "constructor": {} }),
+        );
         assert_eq!(raw, json!({ "print": { "a": { "x": 1, "y": 2 }, "list": [{ "z": 3 }] } }));
     }
 
     #[test]
     fn summary_matches_node_values() {
-        let state = summarize(&json!({ "print": {
-            "nozzle_temper": 220.0, "bed_temper": "55.5",
-            "ams": { "ams": [{ "id": "0", "tray": [{ "id": "0", "tray_type": "PLA", "tray_color": "FA6644FF", "remain": -1 }] }] },
-            "ipcam": { "tl_external_total_kb": "1048576", "tl_external_free_kb": 524288 },
-        }}), None);
+        let state = summarize(
+            &json!({ "print": {
+                "nozzle_temper": 220.0, "bed_temper": "55.5",
+                "ams": { "ams": [{ "id": "0", "tray": [{ "id": "0", "tray_type": "PLA", "tray_color": "FA6644FF", "remain": -1 }] }] },
+                "ipcam": { "tl_external_total_kb": "1048576", "tl_external_free_kb": 524288 },
+            }}),
+            None,
+        );
         assert_eq!(state["status"], "UNKNOWN");
         assert_eq!(state["nozzle"], json!({ "current": 220, "target": null }));
         assert_eq!(state["bed"]["current"], json!(55.5));

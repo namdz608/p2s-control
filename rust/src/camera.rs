@@ -64,10 +64,8 @@ impl Camera {
 
     /// Tells go2rtc which printer to read, once per address and Access Code.
     pub async fn configure(&self) -> Result<()> {
-        let config = self
-            .config
-            .get()
-            .ok_or_else(|| AppError::conflict("Thêm máy in trước khi mở camera."))?;
+        let config =
+            self.config.get().ok_or_else(|| AppError::conflict("Thêm máy in trước khi mở camera."))?;
         let key = format!("{}:{}", config.text("host"), config.access_code);
         let mut applied = self.applied.lock().await;
         if *applied == key {
@@ -88,9 +86,11 @@ impl Camera {
     }
 
     pub async fn open(&self, stream: bool) -> Result<Feed> {
-        let viewer = self.viewers.clone().try_acquire_owned().map_err(|_| {
-            AppError::new("Camera đã có 3 lượt xem. Đóng một cửa sổ để tiếp tục.", 429)
-        })?;
+        let viewer = self
+            .viewers
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| AppError::new("Camera đã có 3 lượt xem. Đóng một cửa sổ để tiếp tục.", 429))?;
         let path = match stream {
             true => "stream.mjpeg?src=p2s",
             false => "frame.jpeg?src=p2s&width=1920&height=1080",

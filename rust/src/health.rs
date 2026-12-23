@@ -153,7 +153,8 @@ mod tests {
     #[test]
     fn faults_are_deduplicated_and_malformed_entries_ignored() {
         let item = json!({ "attr": 0x0300_1100u32, "code": 0x0002_0002 });
-        let state = json!({ "printError": 0x0300_400C, "hms": [item, item, null, { "attr": -1, "code": 1 }] });
+        let state =
+            json!({ "printError": 0x0300_400C, "hms": [item, item, null, { "attr": -1, "code": 1 }] });
         let faults = printer_faults(&state);
         let codes: Vec<_> = faults.iter().map(|f| f["code"].as_str().unwrap()).collect();
         assert_eq!(codes, ["0300400C", "0300110000020002"]);

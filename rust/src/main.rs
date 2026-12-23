@@ -12,8 +12,7 @@ async fn main() -> io::Result<()> {
     let app = build(Options::from_environment()?)?;
     let listener = TcpListener::bind(("0.0.0.0", port)).await?;
     println!("P2S Control đã sẵn sàng tại cổng {port}");
-    let (mut terminate, mut interrupt) =
-        (signal(SignalKind::terminate())?, signal(SignalKind::interrupt())?);
+    let (mut terminate, mut interrupt) = (signal(SignalKind::terminate())?, signal(SignalKind::interrupt())?);
     let stop = async move {
         tokio::select! {
             _ = terminate.recv() => {}

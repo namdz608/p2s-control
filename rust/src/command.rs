@@ -22,7 +22,11 @@ fn bounded(value: &Value, low: i64, high: i64) -> Result<i64> {
 }
 
 fn require(condition: bool, error: AppError) -> Result<()> {
-    if condition { Ok(()) } else { Err(error) }
+    if condition {
+        Ok(())
+    } else {
+        Err(error)
+    }
 }
 
 fn calibration_bits(options: &Value) -> Result<i64> {
@@ -119,9 +123,15 @@ mod tests {
     fn commands_validate_input_and_refuse_raw_gcode() {
         let make = |input: Value, status: &str| make_command(&input, 9, status);
         let nozzle = make(json!({ "type": "nozzle", "value": 210 }), "IDLE").unwrap();
-        assert_eq!(nozzle["print"], json!({ "sequence_id": "9", "command": "gcode_line", "param": "M104 S210\n" }));
+        assert_eq!(
+            nozzle["print"],
+            json!({ "sequence_id": "9", "command": "gcode_line", "param": "M104 S210\n" })
+        );
         assert_eq!(make(json!({ "type": "speed", "value": 2 }), "RUNNING").unwrap()["print"]["param"], "2");
-        assert_eq!(make(json!({ "type": "light", "value": true }), "IDLE").unwrap()["system"]["led_mode"], "on");
+        assert_eq!(
+            make(json!({ "type": "light", "value": true }), "IDLE").unwrap()["system"]["led_mode"],
+            "on"
+        );
         for (input, status) in [
             (json!({ "type": "nozzle", "value": 301 }), "IDLE"),
             (json!({ "type": "nozzle", "value": 210, "confirmed": false }), "IDLE"),
@@ -142,7 +152,8 @@ mod tests {
         let chosen = input(json!({ "bedLeveling": true, "vibration": true, "motorNoise": false }));
         assert_eq!(make_command(&chosen, 1, "IDLE").unwrap()["print"]["option"], 6);
         assert_eq!(make_command(&chosen, 1, "RUNNING").unwrap_err().status, 409);
-        for options in [json!({}), json!({ "bits": true }), json!({ "vibration": 1 }), json!([]), Value::Null] {
+        for options in [json!({}), json!({ "bits": true }), json!({ "vibration": 1 }), json!([]), Value::Null]
+        {
             assert_eq!(make_command(&input(options), 1, "IDLE").unwrap_err().status, 400);
         }
     }

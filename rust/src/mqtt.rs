@@ -50,8 +50,7 @@ impl Link {
         let pinned = Some(config.text("fingerprint").to_string()).filter(|pin| !pin.is_empty());
         let (tls_config, verifier) = tls::client(pinned).map_err(|_| ConnectFailure::Unreachable)?;
         let id = random::<6>().map_err(|_| ConnectFailure::Unreachable)?;
-        let mut options =
-            MqttOptions::new(format!("p2s-web-{}", hex::encode(id)), config.text("host"), port);
+        let mut options = MqttOptions::new(format!("p2s-web-{}", hex::encode(id)), config.text("host"), port);
         options
             .set_credentials("bblp", &config.access_code)
             .set_keep_alive(Duration::from_secs(30))
@@ -79,6 +78,8 @@ impl Link {
             certificate: tls::pem(der),
             fingerprint: tls::fingerprint(der),
             reader: tokio::spawn(async move {
+                // Sending is a side effect, so it stays out of the match guard.
+                #[allow(clippy::collapsible_match)]
                 while let Ok(event) = events.poll().await {
                     match event {
                         Event::Outgoing(Outgoing::Publish(_)) => sent_tx.send_modify(|count| *count += 1),
@@ -124,10 +125,9 @@ async fn open(
 ) -> std::result::Result<(), ConnectFailure> {
     loop {
         match events.poll().await {
-            Ok(Event::Incoming(Packet::ConnAck(_))) => client
-                .subscribe(topic, QoS::AtMostOnce)
-                .await
-                .map_err(|_| ConnectFailure::Subscribe)?,
+            Ok(Event::Incoming(Packet::ConnAck(_))) => {
+                client.subscribe(topic, QoS::AtMostOnce).await.map_err(|_| ConnectFailure::Subscribe)?
+            }
             Ok(Event::Incoming(Packet::SubAck(ack))) => {
                 let accepted = ack.return_codes.iter().all(|c| matches!(c, SubscribeReasonCode::Success(_)));
                 return if accepted { Ok(()) } else { Err(ConnectFailure::Subscribe) };

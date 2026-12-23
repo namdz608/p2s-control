@@ -29,7 +29,8 @@ fn hot(target: i64) -> Value {
 }
 
 fn stalled_pullback() -> Value {
-    let faults = json!([{ "attr": 0x0700_2300, "code": 0x0002_0011 }, { "attr": 0x0300_1100, "code": 0x0002_0002 }]);
+    let faults =
+        json!([{ "attr": 0x0700_2300, "code": 0x0002_0011 }, { "attr": 0x0300_1100, "code": 0x0002_0002 }]);
     let report = json!({
         "gcode_state": "PAUSE", "ams_status": 0x104, "print_error": 0x0700_8004, "hms": faults, "nozzle_target_temper": 42,
     });
@@ -124,7 +125,10 @@ async fn pushes_old_filament_before_unloading_and_loading() {
     assert_eq!(rig.status(), "ready_old");
     rig.refuse_unconfirmed("pushOld").await;
     rig.act("pushOld").await.unwrap();
-    assert_eq!((&rig.sent(1)["command"], &rig.sent(1)["length"]), (&json!("set_extrusion_length"), &json!(10)));
+    assert_eq!(
+        (&rig.sent(1)["command"], &rig.sent(1)["length"]),
+        (&json!("set_extrusion_length"), &json!(10))
+    );
     rig.reply(1, "success").await;
     assert_eq!(rig.count(), 2);
     rig.report(extruder(0, &["moving"])).await;
@@ -427,7 +431,10 @@ async fn unload_finishes_only_when_the_extruder_reports_it_empty() {
     rig.refuse_unconfirmed("confirmUnload").await;
     rig.act("confirmUnload").await.unwrap();
     let sent = rig.sent(1);
-    assert_eq!([&sent["target"], &sent["slot_id"], &sent["curr_temp"]], [&json!(255), &json!(255), &json!(220)]);
+    assert_eq!(
+        [&sent["target"], &sent["slot_id"], &sent["curr_temp"]],
+        [&json!(255), &json!(255), &json!(220)]
+    );
     rig.report(with(extruder(255, &[]), json!({ "ams_status": 0 }))).await;
     assert_eq!(rig.count(), 2, "a resting report alone must not finish");
     rig.report(with(extruder(1, &["busy"]), json!({ "ams_status": 0x103 }))).await;

@@ -383,7 +383,8 @@ mod tests {
     }
 
     async fn add(library: &Library, name: &str) -> Value {
-        let file = sample(&[("Metadata/slice_info.config", SLICE_INFO), ("Metadata/plate_2.gcode", b"G130\n")]);
+        let file =
+            sample(&[("Metadata/slice_info.config", SLICE_INFO), ("Metadata/plate_2.gcode", b"G130\n")]);
         library.add(&file.0, name, &Value::Null).await.unwrap()
     }
 
@@ -400,7 +401,7 @@ mod tests {
         let library = library();
         let project = add(&library, "Vỏ hộp.gcode.3mf").await;
         let id = project["id"].as_str().unwrap();
-        assert_eq!(library.list().unwrap(), [project.clone()]);
+        assert_eq!(library.list().unwrap(), std::slice::from_ref(&project));
         let folder = library.create_folder(&json!({ "name": " Đồ chơi " })).await.unwrap();
         assert_eq!(folder["name"], "Đồ chơi");
         let again = library.create_folder(&json!({ "name": "đồ CHƠI" })).await;
@@ -441,6 +442,11 @@ mod tests {
         assert_eq!(library.start(id, &input, None).await.unwrap_err().status, 502);
         assert_eq!(library.printer.snapshot()["jobPending"], false);
         library.printer.lock().queue_active = true;
-        assert!(library.start(id, &input, Some(99)).await.unwrap_err().message.contains("Hàng đợi đang chạy"));
+        assert!(library
+            .start(id, &input, Some(99))
+            .await
+            .unwrap_err()
+            .message
+            .contains("Hàng đợi đang chạy"));
     }
 }

@@ -52,9 +52,7 @@ impl PrinterFtp {
     pub async fn open(config: &PrinterConfig, port: u16) -> Result<Self> {
         let host = config.text("host");
         if host.is_empty() || config.access_code.is_empty() {
-            return Err(AppError::conflict(
-                "Chưa lưu máy in. Vào Kết nối máy in trước khi kiểm tra USB.",
-            ));
+            return Err(AppError::conflict("Chưa lưu máy in. Vào Kết nối máy in trước khi kiểm tra USB."));
         }
         let (tls_config, _) = tls::client(None).map_err(|_| unreachable_error())?;
         let connector = AsyncRustlsConnector::from(TlsConnector::from(tls_config));

@@ -388,7 +388,9 @@ impl Inner {
             return Ok(());
         }
         if !self.health_fresh() {
-            return Err(AppError::conflict("Cần dữ liệu trạng thái và lỗi mới từ máy in. Chạy kiểm tra kết nối trước khi hiệu chuẩn."));
+            return Err(AppError::conflict(
+                "Cần dữ liệu trạng thái và lỗi mới từ máy in. Chạy kiểm tra kết nối trước khi hiệu chuẩn.",
+            ));
         }
         if self.queue_active {
             return Err(AppError::conflict("Hàng đợi đang chạy. Hủy hàng đợi trước khi hiệu chuẩn."));
@@ -680,10 +682,24 @@ impl Printer {
                 }
                 Err(failure) => {
                     let (connection, message, delay) = match failure {
-                        ConnectFailure::CertificateChanged => ("error", "Chứng chỉ máy in đã thay đổi. Kiểm tra thiết bị trước khi kết nối lại.", None),
-                        ConnectFailure::Authentication => ("error", "Xác thực thất bại. Kiểm tra Access Code và Developer Mode.", Some(10)),
-                        ConnectFailure::Subscribe => ("error", "Không đăng ký được dữ liệu máy in. Kiểm tra serial và quyền truy cập.", Some(10)),
-                        ConnectFailure::Unreachable => ("offline", "Không tới được máy in qua cổng 8883. Kiểm tra IP và đường mạng từ Ubuntu.", Some(15)),
+                        ConnectFailure::CertificateChanged => (
+                            "error",
+                            "Chứng chỉ máy in đã thay đổi. Kiểm tra thiết bị trước khi kết nối lại.",
+                            None,
+                        ),
+                        ConnectFailure::Authentication => {
+                            ("error", "Xác thực thất bại. Kiểm tra Access Code và Developer Mode.", Some(10))
+                        }
+                        ConnectFailure::Subscribe => (
+                            "error",
+                            "Không đăng ký được dữ liệu máy in. Kiểm tra serial và quyền truy cập.",
+                            Some(10),
+                        ),
+                        ConnectFailure::Unreachable => (
+                            "offline",
+                            "Không tới được máy in qua cổng 8883. Kiểm tra IP và đường mạng từ Ubuntu.",
+                            Some(15),
+                        ),
                     };
                     self.update(generation, |inner| {
                         inner.connection = connection;
@@ -796,7 +812,8 @@ mod tests {
         let status = || printer.snapshot()["maintenance"]["status"].clone();
         printer.receive(&json!({ "print": { "gcode_state": "FINISH" } })).await;
         assert_eq!(status(), "awaiting_start", "an earlier FINISH proves nothing");
-        let running = json!({ "print": { "gcode_state": "RUNNING", "gcode_file": "/auto_cali_for_user.gcode" } });
+        let running =
+            json!({ "print": { "gcode_state": "RUNNING", "gcode_file": "/auto_cali_for_user.gcode" } });
         printer.receive(&running).await;
         assert_eq!(status(), "running");
         printer.receive(&json!({ "print": { "gcode_state": "FINISH" } })).await;
@@ -809,9 +826,7 @@ mod tests {
         printer.receive(&idle()).await;
         printer.command(&calibration()).await.unwrap();
         let status = || printer.snapshot()["maintenance"]["status"].clone();
-        let reply = |sequence: Value| {
-            json!({ "print": { "command": "calibration", "sequence_id": sequence, "result": "fail" } })
-        };
+        let reply = |sequence: Value| json!({ "print": { "command": "calibration", "sequence_id": sequence, "result": "fail" } });
         printer.receive(&reply(json!("999"))).await;
         assert_eq!(status(), "awaiting_start");
         let sequence = sent.lock().unwrap()[0]["sequence_id"].clone();
@@ -819,7 +834,9 @@ mod tests {
         assert_eq!(status(), "failed");
 
         printer.command(&calibration()).await.unwrap();
-        printer.receive(&json!({ "print": { "gcode_state": "RUNNING", "gcode_file": "auto_cali_for_user" } })).await;
+        printer
+            .receive(&json!({ "print": { "gcode_state": "RUNNING", "gcode_file": "auto_cali_for_user" } }))
+            .await;
         printer.receive(&json!({ "print": { "gcode_file": "customer.gcode" } })).await;
         assert_eq!(status(), "uncertain");
     }
@@ -857,7 +874,7 @@ mod tests {
         let state = printer.snapshot();
         assert_eq!((&state["amsRefillGroups"], &state["activeFilament"]), (&Value::Null, &Value::Null));
         printer.close();
-        assert_eq!(refused(&printer, json!({ "type": "light", "value": true })).await.is_empty(), false);
+        assert!(!refused(&printer, json!({ "type": "light", "value": true })).await.is_empty());
     }
 
     #[tokio::test]

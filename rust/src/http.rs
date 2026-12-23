@@ -130,7 +130,8 @@ impl Site {
             ("__STYLE_CSS_VERSION__", "/style.css"),
             ("__VIEWER_JS_VERSION__", "/project-viewer.js"),
         ] {
-            let (_, data) = files.get(name).ok_or_else(|| io::Error::other(format!("Thiếu public{name}.")))?;
+            let (_, data) =
+                files.get(name).ok_or_else(|| io::Error::other(format!("Thiếu public{name}.")))?;
             home = home.replacen(marker, &hex::encode(Sha256::digest(data))[..16], 1);
         }
         Ok(Self { home, files })
@@ -227,7 +228,8 @@ fn parse_range(headers: &HeaderMap, size: u64) -> Range {
     };
     let parse = || {
         let (first, last) = value.to_str().ok()?.trim().strip_prefix("bytes=")?.split_once('-')?;
-        let digits = |text: &str| text.bytes().all(|b| b.is_ascii_digit()).then(|| text.parse::<u64>().ok())?;
+        let digits =
+            |text: &str| text.bytes().all(|b| b.is_ascii_digit()).then(|| text.parse::<u64>().ok())?;
         let (start, end) = match (first, last) {
             ("", last) => (size.saturating_sub(digits(last).filter(|n| *n > 0)?), size.checked_sub(1)?),
             (first, "") => (digits(first)?, size.checked_sub(1)?),
@@ -261,7 +263,10 @@ struct Media<'a> {
 
 impl Media<'_> {
     /// Answers with the part `source` opens for a start and a length.
-    async fn respond<F: Future<Output = Result<Body>>>(self, source: impl FnOnce(u64, u64) -> F) -> Result<Response> {
+    async fn respond<F: Future<Output = Result<Body>>>(
+        self,
+        source: impl FnOnce(u64, u64) -> F,
+    ) -> Result<Response> {
         let size = self.size;
         let range = parse_range(self.headers, size);
         let (start, end) = match range {
@@ -291,7 +296,12 @@ impl Media<'_> {
     }
 }
 
-async fn send_file(path: &FilePath, kind: &'static str, disposition: String, headers: &HeaderMap) -> Result<Response> {
+async fn send_file(
+    path: &FilePath,
+    kind: &'static str,
+    disposition: String,
+    headers: &HeaderMap,
+) -> Result<Response> {
     let missing = |_| AppError::new("Không tìm thấy tệp.", 404);
     let mut file = tokio::fs::File::open(path).await.map_err(missing)?;
     let size = file.metadata().await.map_err(missing)?.len();
@@ -447,7 +457,11 @@ async fn create_folder(State(app): Shared, Input(input): Input) -> Result<Respon
     Ok((StatusCode::CREATED, Json(folder)).into_response())
 }
 
-async fn move_project(State(app): Shared, Path(id): Path<String>, Input(input): Input) -> Result<Json<Value>> {
+async fn move_project(
+    State(app): Shared,
+    Path(id): Path<String>,
+    Input(input): Input,
+) -> Result<Json<Value>> {
     app.library.move_to(&id, &input).await.map(Json)
 }
 
@@ -545,7 +559,11 @@ async fn preview_model(
     Ok(response)
 }
 
-async fn download_project(State(app): Shared, Path(id): Path<String>, headers: HeaderMap) -> Result<Response> {
+async fn download_project(
+    State(app): Shared,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response> {
     let (path, name) = app.library.download(&id)?;
     send_file(&path, "model/3mf", disposition("attachment", &name), &headers).await
 }
@@ -705,7 +723,8 @@ mod tests {
         assert_eq!(parse("bytes=90-500"), Range::Part(90, 99));
         assert_eq!(parse("bytes=-10"), Range::Part(90, 99));
         assert_eq!(parse("bytes=-500"), Range::Part(0, 99));
-        for range in ["bytes=100-", "bytes=9-1", "bytes=-0", "bytes=-", "bytes=a-b", "bytes=0-1,5-6", "x=0-1"] {
+        for range in ["bytes=100-", "bytes=9-1", "bytes=-0", "bytes=-", "bytes=a-b", "bytes=0-1,5-6", "x=0-1"]
+        {
             assert_eq!(parse(range), Range::Invalid, "{range}");
         }
     }
@@ -727,6 +746,9 @@ mod tests {
     #[test]
     fn download_names_keep_vietnamese_and_cannot_break_the_header() {
         let value = disposition("attachment", "Vỏ \"a\"\r\n.3mf");
-        assert_eq!(value, "attachment; filename=\"V_ _a___.3mf\"; filename*=UTF-8''V%E1%BB%8F%20%22a%22%0D%0A.3mf");
+        assert_eq!(
+            value,
+            "attachment; filename=\"V_ _a___.3mf\"; filename*=UTF-8''V%E1%BB%8F%20%22a%22%0D%0A.3mf"
+        );
     }
 }

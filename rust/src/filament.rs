@@ -128,31 +128,25 @@ fn default_message(status: &str) -> &'static str {
         "waiting_external" => "Đưa sợi mới từ cuộn ngoài vào ống PTFE rồi xác nhận để máy nạp.",
         "waiting_ams_swap" => "Thay cuộn trong khay AMS đã chọn rồi xác nhận để máy nạp.",
         "loading" => "Đang nạp sợi mới. Với cuộn ngoài, làm theo hướng dẫn trên màn hình máy.",
-        "verify_new" => {
-            "Kiểm tra nhựa mới ra đều rồi bấm Hoàn tất. Có thể đẩy thêm nếu còn lẫn màu cũ."
-        }
+        "verify_new" => "Kiểm tra nhựa mới ra đều rồi bấm Hoàn tất. Có thể đẩy thêm nếu còn lẫn màu cũ.",
         "heating_new" => "Đang nung đầu phun để đẩy thêm sợi mới.",
         "ready_new" => "Đã đủ nhiệt. Kiểm tra đầu phun ở trên máng xả rồi bấm Đẩy sợi mới.",
         "pushing_new" => "Đang chờ máy xác nhận đã đẩy thêm sợi mới.",
         "awaiting_purge_heat" => "Đã gửi yêu cầu. Đang chờ P2S xác nhận nhiệt độ mục tiêu.",
         "heating_purge" => "P2S đã nhận nhiệt độ mục tiêu. Đang nung đầu phun.",
-        "ready_purge" => {
-            "Đã đủ nhiệt. Kiểm tra đầu phun ở trên máng xả qua camera trước khi thao tác."
-        }
+        "ready_purge" => "Đã đủ nhiệt. Kiểm tra đầu phun ở trên máng xả qua camera trước khi thao tác.",
         "pushing_purge" => "Đang chờ máy báo kết thúc nhịp đùn.",
         "retracting_purge" => "Đang chờ máy báo kết thúc nhịp lùi sợi.",
         "restoring_purge" => "Đang trả nhiệt độ mục tiêu về mức trước khi nung.",
         "awaiting_clear_heat" => "Đã gửi yêu cầu nung. Đang chờ P2S xác nhận nhiệt độ.",
-        "heating_clear" => {
-            "Đang nung đầu phun. Đủ nhiệt sẽ đưa đầu phun ra cửa và di chuyển quanh đó."
-        }
+        "heating_clear" => "Đang nung đầu phun. Đủ nhiệt sẽ đưa đầu phun ra cửa và di chuyển quanh đó.",
         "moving_clear" => "Đầu phun đã đủ nhiệt. Đang đưa ra cửa.",
         "heating_unload" => "Đang nung đầu phun để rút sợi đang kẹp.",
         "ready_unload" => "Đã đủ nhiệt. Kiểm tra đầu phun ở trên máng xả rồi bấm Unload cuộn.",
-        "unloading_spool" => {
-            "Đang rút sợi về khay. Với cuộn ngoài, làm theo hướng dẫn trên màn hình máy."
+        "unloading_spool" => "Đang rút sợi về khay. Với cuộn ngoài, làm theo hướng dẫn trên màn hình máy.",
+        "parked_clear" => {
+            "Đầu phun đã ra phía cửa và vẫn đang nóng. Kéo nhựa cũ, rồi bấm Kết thúc để tắt gia nhiệt."
         }
-        "parked_clear" => "Đầu phun đã ra phía cửa và vẫn đang nóng. Kéo nhựa cũ, rồi bấm Kết thúc để tắt gia nhiệt.",
         "cooling" => "Đang chờ máy xác nhận đã tắt gia nhiệt.",
         "completed" => "Đã hoàn tất đổi filament.",
         "cancelled" => "Đã kết thúc thao tác đổi filament.",
@@ -206,7 +200,9 @@ fn purge_hot(value: &Value, target: i64) -> bool {
 
 /// The busy bit stays set during this stalled AMS step. Motor direction is checked separately.
 fn paused_pullback(raw: &Value) -> bool {
-    raw["gcode_state"] == "PAUSE" && equals(&raw["print_error"], 0x0700_8004) && equals(&raw["ams_status"], 0x104)
+    raw["gcode_state"] == "PAUSE"
+        && equals(&raw["print_error"], 0x0700_8004)
+        && equals(&raw["ams_status"], 0x104)
 }
 
 fn purge_faults(state: &Value, stalled: bool) -> bool {
@@ -249,7 +245,8 @@ fn resolve_target(source: Option<&str>, raw: &Value) -> Result<Target> {
         let unit = units.into_iter().find(|unit| text_id(&unit["id"]) == ams.to_string());
         unit.and_then(|unit| unit["tray"].as_array()).is_some_and(|trays| {
             trays.iter().any(|t| {
-                text_id(&t["id"]) == slot.to_string() && t["tray_type"].as_str().is_some_and(|k| !k.is_empty())
+                text_id(&t["id"]) == slot.to_string()
+                    && t["tray_type"].as_str().is_some_and(|k| !k.is_empty())
             })
         })
     };
@@ -388,9 +385,7 @@ impl Inner {
             return Err(AppError::conflict("Đợi tác vụ hiện tại kết thúc trước khi đổi filament."));
         }
         let extruder = self.extruder().filter(|_| self.telemetry_fresh()).ok_or_else(|| {
-            AppError::conflict(
-                "Cần dữ liệu mới về đầu đùn và AMS từ P2S. Chạy kiểm tra kết nối rồi thử lại.",
-            )
+            AppError::conflict("Cần dữ liệu mới về đầu đùn và AMS từ P2S. Chạy kiểm tra kết nối rồi thử lại.")
         })?;
         let raw = &self.raw["print"];
         let stalled = rule.purge && rule.stalled_pullback && paused_pullback(raw);
@@ -401,9 +396,7 @@ impl Inner {
             || extruder.direction != 0
             || (!stalled && !paused_clear && working)
         {
-            return Err(AppError::conflict(
-                "Máy đang bận hoặc đang đẩy filament. Đợi máy rảnh rồi thử lại.",
-            ));
+            return Err(AppError::conflict("Máy đang bận hoặc đang đẩy filament. Đợi máy rảnh rồi thử lại."));
         }
         if rule.faults {
             let state = self.snapshot();
@@ -435,16 +428,18 @@ impl Inner {
     }
 
     fn check_free(&self, message: &str) -> Result<()> {
-        if self.filament.active() { Err(AppError::conflict(message)) } else { Ok(()) }
+        if self.filament.active() {
+            Err(AppError::conflict(message))
+        } else {
+            Ok(())
+        }
     }
 
     fn check_current(&self, input: &Value) -> Result<()> {
         let same = self.filament.id.as_deref().is_some_and(|id| input["id"] == id);
         match self.filament.active() && same {
             true => Ok(()),
-            false => {
-                Err(AppError::conflict("Thao tác đã thay đổi. Tải lại trạng thái đổi filament."))
-            }
+            false => Err(AppError::conflict("Thao tác đã thay đổi. Tải lại trạng thái đổi filament.")),
         }
     }
 
@@ -560,8 +555,7 @@ impl Inner {
     }
 
     fn clear_step(&mut self, input: &Value) -> Step {
-        let invalid =
-            || Err(AppError::conflict("Thao tác không phù hợp với bước đưa đầu phun hiện tại."));
+        let invalid = || Err(AppError::conflict("Thao tác không phù hợp với bước đưa đầu phun hiện tại."));
         if input["action"] == "startClear" {
             self.check_free("Đang có một thao tác filament.")?;
             self.check_idle(CLEAR)?;
@@ -574,9 +568,9 @@ impl Inner {
         self.check_current(input)?;
         match self.filament.status {
             _ if input["action"] != "cancel" => invalid(),
-            "moving_clear" => Err(AppError::conflict(
-                "Đầu phun đang di chuyển. Đợi máy xác nhận rồi mới tắt gia nhiệt.",
-            )),
+            "moving_clear" => {
+                Err(AppError::conflict("Đầu phun đang di chuyển. Đợi máy xác nhận rồi mới tắt gia nhiệt."))
+            }
             "cooling" => invalid(),
             _ => {
                 self.check_idle(CLEAR)?;
@@ -711,9 +705,18 @@ impl Inner {
                 let retracting = status == "retracting_purge";
                 let stalled_pullback = self.filament.mode != Some("retract") && !retracting;
                 let (after, message) = match status {
-                    "retracting_purge" => ("uncertain", "Hết thời gian chờ máy xác nhận nhịp lùi sợi. Kiểm tra P2S trước khi thử lại."),
-                    "pushing_purge" => ("uncertain", "Hết thời gian chờ máy xác nhận nhịp đùn. Kiểm tra P2S trước khi thử lại."),
-                    "awaiting_purge_heat" => ("cancelled", "P2S chưa xác nhận nhiệt độ yêu cầu. Kiểm tra trạng thái máy trước khi thử lại."),
+                    "retracting_purge" => (
+                        "uncertain",
+                        "Hết thời gian chờ máy xác nhận nhịp lùi sợi. Kiểm tra P2S trước khi thử lại.",
+                    ),
+                    "pushing_purge" => (
+                        "uncertain",
+                        "Hết thời gian chờ máy xác nhận nhịp đùn. Kiểm tra P2S trước khi thử lại.",
+                    ),
+                    "awaiting_purge_heat" => (
+                        "cancelled",
+                        "P2S chưa xác nhận nhiệt độ yêu cầu. Kiểm tra trạng thái máy trước khi thử lại.",
+                    ),
                     _ => ("cancelled", "Hết thời gian chờ. Đã kết thúc thao tác filament."),
                 };
                 let restored = self
@@ -877,7 +880,8 @@ impl Inner {
             return None;
         }
         if status == "restoring_purge" {
-            let proven = !self.filament.restore_needs_proof || self.filament.heat_seen || self.filament.accepted;
+            let proven =
+                !self.filament.restore_needs_proof || self.filament.heat_seen || self.filament.accepted;
             if proven && equals(&delta["nozzle_target_temper"], self.filament.previous_target) {
                 let (after, message) = self.filament.after_restore.clone();
                 self.set_filament(after, Some(message));
@@ -891,8 +895,7 @@ impl Inner {
                     self.set_filament("heating_purge", None);
                 }
             } else if status == "heating_purge" {
-                let message =
-                    "P2S đã thay đổi nhiệt độ mục tiêu. Kiểm tra trạng thái máy trước khi đùn.";
+                let message = "P2S đã thay đổi nhiệt độ mục tiêu. Kiểm tra trạng thái máy trước khi đùn.";
                 self.interrupt_filament(Some(message));
             }
         } else if let Some(extruder) = self.extruder().filter(|_| moving && seen.extruder) {
@@ -928,10 +931,7 @@ impl Inner {
         let reported = delta["gcode_state"].as_str().unwrap_or("");
         let left_idle = !reported.is_empty() && !is_resting(reported);
         let fault_report = delta.get("print_error").is_some() || delta.get("hms").is_some();
-        if seen.rejected
-            || left_idle
-            || (fault_report && has_error(&printer_faults(&self.snapshot())))
-        {
+        if seen.rejected || left_idle || (fault_report && has_error(&printer_faults(&self.snapshot()))) {
             let message = "Máy báo lỗi, từ chối lệnh hoặc bắt đầu tác vụ khác. Kiểm tra trực tiếp trên P2S.";
             self.interrupt_filament(Some(message));
             return None;
@@ -973,7 +973,8 @@ impl Inner {
         let f = &mut self.filament;
         f.observed_source |= seen.extruder;
         f.observed_ams |= seen.ams;
-        f.observed_action |= seen.extruder_state && extruder.as_ref().is_some_and(|e| e.busy) || seen.ams && ams == 1;
+        f.observed_action |=
+            seen.extruder_state && extruder.as_ref().is_some_and(|e| e.busy) || seen.ams && ams == 1;
         // A resting report alone may predate the command, so the action itself must have been seen.
         let proven = f.observed_action && f.observed_source && f.observed_ams;
         let extruder =

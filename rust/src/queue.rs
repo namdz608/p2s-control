@@ -100,7 +100,9 @@ impl Library {
         };
         // Check readiness before material selection so the actual blocking reason is visible.
         if state["sdcard"] != true {
-            return Err(AppError::conflict("Máy in chưa nhận thẻ nhớ (sdcard=false hoặc chưa rõ). Lắp/kiểm tra thẻ nhớ rồi thử lại."));
+            return Err(AppError::conflict(
+                "Máy in chưa nhận thẻ nhớ (sdcard=false hoặc chưa rõ). Lắp/kiểm tra thẻ nhớ rồi thử lại.",
+            ));
         }
         let mut projects = self.list()?;
         if projects.is_empty() {
@@ -252,7 +254,8 @@ impl Library {
             for item in queue.items.iter_mut().filter(|item| item.status != "completed") {
                 item.status = "cancelled";
             }
-            queue.message = "Đã hủy các lượt còn lại. Tệp đã bắt đầu in vẫn tiếp tục; dùng Dừng in để dừng máy.".into();
+            queue.message =
+                "Đã hủy các lượt còn lại. Tệp đã bắt đầu in vẫn tiếp tục; dùng Dừng in để dừng máy.".into();
             let mut inner = self.printer.lock();
             inner.queue_active = false;
             inner.event("Đã hủy hàng đợi in.", "info");

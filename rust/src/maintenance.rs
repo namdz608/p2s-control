@@ -59,11 +59,8 @@ impl Inner {
     }
 
     pub fn begin_maintenance(&mut self, sequence: &str) {
-        self.maintenance = Maintenance {
-            sequence: sequence.into(),
-            started_at: Some(iso_now()),
-            ..Maintenance::default()
-        };
+        self.maintenance =
+            Maintenance { sequence: sequence.into(), started_at: Some(iso_now()), ..Maintenance::default() };
         let message = "Đã gửi yêu cầu hiệu chuẩn. Đang chờ máy xác nhận bắt đầu.";
         self.set_maintenance("awaiting_start", message);
     }
@@ -77,7 +74,10 @@ impl Inner {
     pub fn maintenance_disconnected(&mut self) {
         self.maintenance.deadline = None;
         if self.maintenance.active() {
-            self.set_maintenance("interrupted", "Mất phiên theo dõi hiệu chuẩn. Kết nối lại để đọc trạng thái thực tế trên máy.");
+            self.set_maintenance(
+                "interrupted",
+                "Mất phiên theo dõi hiệu chuẩn. Kết nối lại để đọc trạng thái thực tế trên máy.",
+            );
         }
     }
 
@@ -89,7 +89,10 @@ impl Inner {
         let ours = reply["command"] == "calibration"
             && crate::printer::sequence_of(reply) == self.maintenance.sequence;
         if ours && refused {
-            self.set_maintenance("failed", "Máy từ chối hiệu chuẩn. Kiểm tra Developer Mode, firmware và lỗi trên màn hình máy.");
+            self.set_maintenance(
+                "failed",
+                "Máy từ chối hiệu chuẩn. Kiểm tra Developer Mode, firmware và lỗi trên màn hình máy.",
+            );
             return;
         }
         if !["gcode_state", "gcode_file", "print_error"].iter().any(|key| reply.get(key).is_some()) {

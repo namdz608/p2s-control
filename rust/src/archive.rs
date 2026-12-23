@@ -94,12 +94,15 @@ fn plate_details(plate: &xml::Node, numbers: &[u32]) -> Result<Option<Value>> {
     for filament in plate.children("filament") {
         let id = filament.attribute("id").and_then(|id| id.parse::<u32>().ok()).ok_or_else(invalid)?;
         highest = highest.max(id);
-        filaments.push((id, json!({
-            "id": id,
-            "type": filament.attribute("type").unwrap_or("").chars().take(40).collect::<String>(),
-            "color": color(filament.attribute("color")),
-            "grams": positive(filament.attribute("used_g")),
-        })));
+        filaments.push((
+            id,
+            json!({
+                "id": id,
+                "type": filament.attribute("type").unwrap_or("").chars().take(40).collect::<String>(),
+                "color": color(filament.attribute("color")),
+                "grams": positive(filament.attribute("used_g")),
+            }),
+        ));
     }
     let maps = plate.metadata("filament_maps").filter(|maps| !maps.is_empty());
     let count = maps.map_or(highest, |maps| maps.split_whitespace().count() as u32);
@@ -127,15 +130,17 @@ pub fn inspect(path: &Path) -> Result<Value> {
     }
     let numbers: Vec<u32> = names(&zip).iter().filter_map(|name| plate_gcode(name)).collect();
     let not_sliced = || {
-        AppError::bad("Chọn .gcode.3mf đã slice trong Bambu Studio/OrcaSlicer, không phải mô hình 3MF chưa slice.")
+        AppError::bad(
+            "Chọn .gcode.3mf đã slice trong Bambu Studio/OrcaSlicer, không phải mô hình 3MF chưa slice.",
+        )
     };
     let name = "Metadata/slice_info.config";
     let size = zip.by_name(name).map_err(|_| not_sliced())?.size();
     if size > METADATA_LIMIT {
         return Err(AppError::bad("Metadata của tệp vượt quá 1 MB."));
     }
-    let metadata = read_entry(&mut zip, name, METADATA_LIMIT)
-        .ok_or_else(|| AppError::bad("Metadata không hợp lệ."))?;
+    let metadata =
+        read_entry(&mut zip, name, METADATA_LIMIT).ok_or_else(|| AppError::bad("Metadata không hợp lệ."))?;
     let metadata = String::from_utf8_lossy(&metadata);
     let entity = metadata.to_ascii_uppercase().contains("<!ENTITY");
     let root = xml::parse(metadata.trim_start_matches('\u{feff}'));

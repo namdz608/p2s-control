@@ -18,7 +18,10 @@ const LINE_LIMIT: usize = 1024 * 1024;
 const MAX_COMMANDS: usize = 4096;
 
 static FIRST_LAYER: LazyLock<BytesRegex> = LazyLock::new(|| {
-    BytesRegex::new(r"(?i-u)^[ \t]*;[ \t]*(?:CHANGE_LAYER|LAYER_CHANGE|BEFORE_LAYER_CHANGE|LAYER[ \t]*:[ \t]*0)\b").unwrap()
+    BytesRegex::new(
+        r"(?i-u)^[ \t]*;[ \t]*(?:CHANGE_LAYER|LAYER_CHANGE|BEFORE_LAYER_CHANGE|LAYER[ \t]*:[ \t]*0)\b",
+    )
+    .unwrap()
 });
 static TEMPLATE: LazyLock<BytesRegex> =
     LazyLock::new(|| BytesRegex::new(r"(?i-u)^[ \t]*;[ \t]*machine_start_gcode[ \t]*=[ \t]*").unwrap());

@@ -52,11 +52,13 @@ impl Options {
         let public_origin = match read("PUBLIC_ORIGIN") {
             None => None,
             Some(origin) => {
-                let origin = Url::parse(&origin).map_err(|_| io::Error::other("PUBLIC_ORIGIN không hợp lệ."))?;
+                let origin =
+                    Url::parse(&origin).map_err(|_| io::Error::other("PUBLIC_ORIGIN không hợp lệ."))?;
                 Some(origin.origin().ascii_serialization())
             }
         };
-        let port = |name: &str, default: u16| read(name).and_then(|port| port.parse().ok()).unwrap_or(default);
+        let port =
+            |name: &str, default: u16| read(name).and_then(|port| port.parse().ok()).unwrap_or(default);
         Ok(Self {
             data: or("DATA_DIR", "/app/data").into(),
             camera_directory: or("CAMERA_CONFIG_DIR", "/app/camera").into(),
@@ -105,7 +107,11 @@ pub fn build(options: Options) -> io::Result<Arc<App>> {
 }
 
 /// Serves until `stop` resolves, then cancels the queue and saves the timelapse.
-pub async fn serve(app: Arc<App>, listener: TcpListener, stop: impl Future<Output = ()> + Send + 'static) -> io::Result<()> {
+pub async fn serve(
+    app: Arc<App>,
+    listener: TcpListener,
+    stop: impl Future<Output = ()> + Send + 'static,
+) -> io::Result<()> {
     app.printer.start();
     let printer = app.printer.clone();
     let ticks = tokio::spawn(async move {

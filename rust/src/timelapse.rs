@@ -144,10 +144,7 @@ async fn encode(frames: &Path, output: &Path, fps: u64, mut closing: watch::Rece
     };
     if !finished {
         let _ = child.kill().await;
-        return Err(AppError::new(
-            "Không ghép được video timelapse. Ảnh được giữ lại để thử ghép lại.",
-            502,
-        ));
+        return Err(AppError::new("Không ghép được video timelapse. Ảnh được giữ lại để thử ghép lại.", 502));
     }
     Ok(())
 }
@@ -250,7 +247,9 @@ impl Timelapse {
 
     fn check_space(&self, extra: u64) -> Result<()> {
         if self.lock().used_bytes() + extra > MAX_STORAGE_BYTES {
-            return Err(AppError::conflict("Thư viện timelapse đã đạt giới hạn dung lượng. Tải và xóa video cũ trước khi ghi tiếp."));
+            return Err(AppError::conflict(
+                "Thư viện timelapse đã đạt giới hạn dung lượng. Tải và xóa video cũ trước khi ghi tiếp.",
+            ));
         }
         let disk = rustix::fs::statvfs(&self.directory).map_err(|error| unsaved(error.into()))?;
         if disk.f_bavail.saturating_mul(disk.f_frsize) < MIN_FREE_BYTES + extra {
@@ -261,9 +260,8 @@ impl Timelapse {
 
     pub async fn update_settings(self: &Arc<Self>, input: &Value) -> Result<Value> {
         let (interval, fps) = timing(input)?;
-        let auto = input["auto"]
-            .as_bool()
-            .ok_or_else(|| AppError::bad("Chọn bật hoặc tắt tự ghi timelapse."))?;
+        let auto =
+            input["auto"].as_bool().ok_or_else(|| AppError::bad("Chọn bật hoặc tắt tự ghi timelapse."))?;
         let recording = {
             let mut state = self.lock();
             state.settings = json!({ "auto": auto, "interval": interval, "fps": fps });
@@ -282,9 +280,7 @@ impl Timelapse {
     pub async fn start(self: &Arc<Self>, input: &Value, job: Option<&str>) -> Result<Value> {
         let (interval, fps) = timing(input)?;
         if self.printer.lock().config_pending {
-            return Err(AppError::conflict(
-                "Đang đổi cấu hình máy in. Đợi kết nối ổn định trước khi ghi.",
-            ));
+            return Err(AppError::conflict("Đang đổi cấu hình máy in. Đợi kết nối ổn định trước khi ghi."));
         }
         {
             let mut state = self.lock();
@@ -307,9 +303,18 @@ impl Timelapse {
         result
     }
 
-    async fn begin(self: &Arc<Self>, name: String, interval: u64, fps: u64, job: Option<&str>) -> Result<Value> {
+    async fn begin(
+        self: &Arc<Self>,
+        name: String,
+        interval: u64,
+        fps: u64,
+        job: Option<&str>,
+    ) -> Result<Value> {
         if !encoder_available().await {
-            return Err(AppError::new("Server chưa có FFmpeg với libx264. Cập nhật image Docker hoặc cài FFmpeg trước khi ghi.", 503));
+            return Err(AppError::new(
+                "Server chưa có FFmpeg với libx264. Cập nhật image Docker hoặc cài FFmpeg trước khi ghi.",
+                503,
+            ));
         }
         self.check_space(0)?;
         let id = hex::encode(random::<16>().map_err(unsaved)?);
@@ -657,7 +662,10 @@ impl Timelapse {
             Ok(_) => state.auto_error.clear(),
             Err(error) if state.auto() && !self.is_closing() => {
                 state.suppressed = Some(key);
-                state.auto_error = format!("Không tự ghi được bản in này: {} Khắc phục camera rồi bấm Bắt đầu ghi thủ công.", error.message);
+                state.auto_error = format!(
+                    "Không tự ghi được bản in này: {} Khắc phục camera rồi bấm Bắt đầu ghi thủ công.",
+                    error.message
+                );
             }
             Err(_) => {}
         }
@@ -771,9 +779,8 @@ mod tests {
         let (timelapse, library, _) = rig(jpeg().await).await;
         let settings = json!({ "auto": true, "interval": 2, "fps": 5 });
         timelapse.update_settings(&settings).await.unwrap();
-        let report = |status: &str, task: &str| {
-            json!({ "print": { "gcode_state": status, "subtask_name": task } })
-        };
+        let report =
+            |status: &str, task: &str| json!({ "print": { "gcode_state": status, "subtask_name": task } });
         library.printer.receive(&report("RUNNING", "hộp")).await;
         timelapse.tick().await;
         let clip = timelapse.snapshot()["active"].clone();

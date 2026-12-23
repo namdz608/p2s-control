@@ -20,9 +20,7 @@ impl Settings {
         {
             let mut inner = self.printer.lock();
             if inner.filament.active() {
-                return Err(AppError::conflict(
-                    "Đợi đổi filament kết thúc trước khi thay cấu hình máy in.",
-                ));
+                return Err(AppError::conflict("Đợi đổi filament kết thúc trước khi thay cấu hình máy in."));
             }
             if inner.maintenance.active() {
                 return Err(AppError::conflict("Đợi hiệu chuẩn kết thúc trước khi thay cấu hình máy in."));

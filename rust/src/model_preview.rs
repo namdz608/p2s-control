@@ -71,8 +71,7 @@ fn compact(positions: &[f32], mut indices: Vec<u32>) -> Mesh {
 }
 
 fn sloppy(mesh: &Mesh, target: usize) -> Result<Vec<u32>> {
-    let adapter =
-        VertexDataAdapter::new(typed_to_bytes(&mesh.positions), 12, 0).map_err(|_| invalid())?;
+    let adapter = VertexDataAdapter::new(typed_to_bytes(&mesh.positions), 12, 0).map_err(|_| invalid())?;
     Ok(simplify_sloppy(&mesh.indices, &adapter, target, 1.0, None))
 }
 
@@ -93,10 +92,8 @@ fn preview_mesh(positions: &[f32], indices: Vec<u32>) -> Result<Mesh> {
         }
         mesh = compact(&mesh.positions, coarse);
     }
-    let adapter =
-        VertexDataAdapter::new(typed_to_bytes(&mesh.positions), 12, 0).map_err(|_| invalid())?;
-    let mut reduced =
-        simplify(&mesh.indices, &adapter, PREVIEW_INDICES, 0.01, SimplifyOptions::None, None);
+    let adapter = VertexDataAdapter::new(typed_to_bytes(&mesh.positions), 12, 0).map_err(|_| invalid())?;
+    let mut reduced = simplify(&mesh.indices, &adapter, PREVIEW_INDICES, 0.01, SimplifyOptions::None, None);
     if reduced.len() > PREVIEW_INDICES {
         reduced = sloppy(&mesh, PREVIEW_INDICES)?;
     }
@@ -384,8 +381,8 @@ impl Scene {
         let assigned = self.settings.as_ref().and_then(|config| {
             config.children("object").find(|object| object.attribute("id") == Some(owner))
         });
-        let part = assigned
-            .and_then(|object| object.children("part").find(|part| part.attribute("id") == Some(id)));
+        let part =
+            assigned.and_then(|object| object.children("part").find(|part| part.attribute("id") == Some(id)));
         if let Some("support_enforcer" | "support_blocker" | "negative_part" | "modifier" | "modifier_part") =
             part.and_then(|part| part.attribute("subtype"))
         {
@@ -465,9 +462,8 @@ impl Scene {
 /// Which build items belong to the plate, matched by object and copy number.
 fn select_items(build: &[Reference], settings: Option<&Node>, plate: u32, only_plate: bool) -> Vec<bool> {
     let plates: Vec<&Node> = settings.into_iter().flat_map(|config| config.children("plate")).collect();
-    let selected = plates
-        .iter()
-        .find(|p| p.metadata("plater_id").and_then(|id| id.parse::<u32>().ok()) == Some(plate));
+    let selected =
+        plates.iter().find(|p| p.metadata("plater_id").and_then(|id| id.parse::<u32>().ok()) == Some(plate));
     let members: Vec<(Option<&str>, Option<&str>)> = selected
         .into_iter()
         .flat_map(|plate| plate.children("model_instance"))
@@ -558,8 +554,11 @@ mod tests {
             <plate><metadata key='plater_id' value='1'/><model_instance><metadata key='object_id' value='1'/>\
             <metadata key='instance_id' value='0'/></model_instance></plate>\
             <plate><metadata key='plater_id' value='2'/></plate></config>";
-        let entries: &[(&str, &[u8])] =
-            &[(ROOT, root.as_bytes()), ("3D/Objects/a.model", part.as_bytes()), (SETTINGS, settings.as_bytes())];
+        let entries: &[(&str, &[u8])] = &[
+            (ROOT, root.as_bytes()),
+            ("3D/Objects/a.model", part.as_bytes()),
+            (SETTINGS, settings.as_bytes()),
+        ];
         let colors = json!([{ "id": 1, "color": "#111111" }, { "id": 2, "color": "#222222" }]);
         let model = read(entries, 1, false, colors.clone()).unwrap();
         assert_eq!(model["meshes"].as_array().unwrap().len(), 2);
