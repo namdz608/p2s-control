@@ -9,3 +9,4 @@ test
 artifacts
 *.tar.gz
 *.log
+rust/target
