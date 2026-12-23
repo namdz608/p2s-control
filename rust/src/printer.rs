@@ -134,6 +134,8 @@ pub struct Inner {
     pub job_pending: bool,
     pub config_pending: bool,
     pub queue_active: bool,
+    /// Changes with every queue run, so a cancelled run cannot start its next file.
+    pub queue_token: u64,
     refill_pending: bool,
     refill: Option<RefillReport>,
     pub maintenance: Maintenance,
@@ -165,6 +167,7 @@ impl Inner {
             job_pending: false,
             config_pending: false,
             queue_active: false,
+            queue_token: 0,
             refill_pending: false,
             refill: None,
             maintenance: Maintenance::default(),
