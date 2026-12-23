@@ -80,6 +80,22 @@ test('a reported printer error does not block sending a ready print', () => {
   assert.equal(request.print.auto_bed_leveling, 1);
 });
 
+test('a print asks the printer for a timelapse only when it was requested', () => {
+  const project = {
+    id: 'ready',
+    name: 'ready',
+    plates: [{ number: 1, filamentCount: 1, filaments: [{ id: 1, type: 'PLA' }] }],
+  };
+  const state = { status: 'IDLE', sdcard: true, ams: [] };
+  const flag = (input) =>
+    buildPrintRequest(project, { plate: 1, useAms: false, confirmed: true, ...input }, state).print
+      .timelapse;
+  assert.equal(flag({ timelapse: true }), true);
+  assert.equal(flag({ timelapse: false }), false);
+  assert.equal(flag({}), false);
+  assert.throws(() => flag({ timelapse: 'true' }), /timelapse/);
+});
+
 test('manual individual print honors A2 even when the filename, reported color or material differs', () => {
   const project = {
     id: 'gray',
