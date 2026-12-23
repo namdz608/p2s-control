@@ -10,6 +10,7 @@ base64 = "0.22"
 getrandom = "0.2"
 hex = "0.4"
 hmac = "0.12"
+jiff = { version = "0.2", default-features = false, features = ["std"] }
 rumqttc = { version = "0.25", default-features = false, features = ["use-rustls-no-provider"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"

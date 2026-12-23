@@ -1,8 +1,12 @@
 pub mod command;
 pub mod config_store;
 pub mod error;
+pub mod filament;
 pub mod files;
+pub mod health;
+pub mod maintenance;
 pub mod mqtt;
+pub mod printer;
 pub mod printer_ftp;
 pub mod printer_state;
 pub mod session;
