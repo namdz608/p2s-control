@@ -47,6 +47,7 @@ const UI = {
   folders: [],
   folderId: '',
   uploadBusy: false,
+  printSubmitting: false,
   usb: { path: '/', parent: null, entries: [], truncated: false, loaded: false },
   usbSelected: [],
   usbBusy: false,
@@ -266,7 +267,7 @@ function renderState(events = []) {
   renderUsb();
   $('#camera-open').disabled = !UI.settings.configured;
   $('#footer-connection').textContent = p.jobPending
-    ? 'ĐANG GỬI TÁC VỤ IN…'
+    ? printSubmissionMessage(p)
     : fresh
       ? 'ĐANG ĐỒNG BỘ VỚI MÁY IN'
       : 'ĐANG CHỜ MÁY IN';
@@ -1332,7 +1333,8 @@ function renderLibrary() {
 }
 function canPrint() {
   return Boolean(
-    UI.printer.fresh &&
+    !UI.printSubmitting &&
+      UI.printer.fresh &&
       !UI.queue.active &&
       !UI.printer.jobPending &&
       !UI.printer.configPending &&
@@ -1342,13 +1344,19 @@ function canPrint() {
       UI.printer.sdcard === true,
   );
 }
+function printSubmissionMessage(printer) {
+  const progress = printer.jobProgress;
+  if (!progress) return 'Đang chờ máy xác nhận bắt đầu in.';
+  if (progress.sent >= progress.total) return 'Đã truyền tệp. Đang kiểm tra USB và kết nối máy in…';
+  return `Đang gửi tệp tới máy in · ${usbBytes(progress.sent)} / ${usbBytes(progress.total)}`;
+}
 function printReadiness() {
   const p = UI.printer;
+  if (p.jobPending) return printSubmissionMessage(p);
   if (!p.fresh) return 'Đang chờ kết nối và dữ liệu mới từ máy in.';
   if (p.maintenance?.active)
     return 'Đang hiệu chuẩn hoặc chưa xác minh xong hiệu chuẩn. Kiểm tra máy trước khi in.';
   if (p.filamentChange?.active) return 'Máy đang đổi filament. Xem tiến độ ở trang Vật liệu.';
-  if (p.jobPending) return 'Đang gửi tác vụ in. Vui lòng đợi máy xác nhận.';
   if (p.configPending) return 'Đang cập nhật kết nối máy in.';
   if (!['IDLE', 'FINISH', 'FAILED'].includes(p.status))
     return 'Máy đang bận. Đợi bản in hiện tại kết thúc.';
@@ -2398,6 +2406,8 @@ $('#print-mapping').addEventListener('change', updateMappingSummary);
 $('#print-mapping').addEventListener('click', choosePrintTray);
 $('#print-form').addEventListener('submit', async (event) => {
   event.preventDefault();
+  if (!canPrint()) return;
+  UI.printSubmitting = true;
   const button = $('#print-form button[type=submit]');
   button.disabled = true;
   $('#print-error').textContent = '';
@@ -2406,11 +2416,12 @@ $('#print-form').addEventListener('submit', async (event) => {
       (item) => item.number === Number($('#print-plate').value),
     );
     const mapping = readPrintMapping(plate);
-    button.textContent = 'Đang gửi tới máy in…';
+    button.textContent = 'Đang gửi yêu cầu…';
     const result = await api(`/projects/${UI.selectedProject.id}/start`, {
       method: 'POST',
       timeout: 600000,
       body: {
+        background: true,
         plate: plate.number,
         useAms: $('#print-source').value === 'ams',
         mappingMode:
@@ -2430,7 +2441,7 @@ $('#print-form').addEventListener('submit', async (event) => {
         ? 'Quá thời gian chờ. Kiểm tra trạng thái máy trước khi gửi lại.'
         : error.message;
   } finally {
-    button.disabled = false;
+    UI.printSubmitting = false;
     button.innerHTML = `${icon('play')} Gửi & bắt đầu in`;
     button.disabled = !canPrint();
   }

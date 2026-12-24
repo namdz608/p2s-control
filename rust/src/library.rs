@@ -3,7 +3,7 @@ use crate::command::whole;
 use crate::error::{AppError, Result};
 use crate::files::{atomic_write, private_directory, random};
 use crate::print_request::build_print_request;
-use crate::printer::{iso_now, Inner, Printer};
+use crate::printer::{iso_now, Printer};
 use crate::queue::Queue;
 use crate::storage::Storage;
 use crate::{archive, collate, model_preview, prime_line};
@@ -12,6 +12,7 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 use tokio::sync::Mutex as AsyncMutex;
 use unicode_normalization::UnicodeNormalization;
 
@@ -302,63 +303,125 @@ impl Library {
 
     /// Uploads the project and starts it. `token` identifies the queue run that asked for it.
     pub async fn start(&self, id: &str, input: &Value, token: Option<u64>) -> Result<()> {
-        {
-            let mut inner = self.printer.lock();
-            if inner.filament.active() {
-                return Err(AppError::conflict("Đợi đổi filament kết thúc trước khi bắt đầu in."));
-            }
-            if inner.maintenance.active() {
-                return Err(AppError::conflict(
-                    "Đang hiệu chuẩn hoặc chưa rõ kết quả hiệu chuẩn. Kiểm tra máy trước khi in.",
-                ));
-            }
-            if inner.queue_active && token != Some(inner.queue_token) {
-                return Err(AppError::conflict(
-                    "Hàng đợi đang chạy. Đợi hoặc hủy hàng đợi trước khi in riêng.",
-                ));
-            }
-            if inner.job_pending || inner.config_pending {
-                return Err(AppError::conflict("Đang gửi tác vụ in hoặc đổi kết nối. Vui lòng đợi."));
-            }
-            inner.job_pending = true;
+        let (project, size) = self.reserve_start(id, input, token)?;
+        self.submit_reserved(id, input, token, &project, size).await
+    }
+
+    /// Reserves and validates before replying, so a repeat request cannot start a second upload.
+    pub fn start_background(self: &Arc<Self>, id: String, input: Value) -> Result<()> {
+        let (project, size) = self.reserve_start(&id, &input, None)?;
+        let library = self.clone();
+        tokio::spawn(async move {
+            let _ = library.submit_reserved(&id, &input, None, &project, size).await;
+        });
+        Ok(())
+    }
+
+    fn reserve_start(&self, id: &str, input: &Value, token: Option<u64>) -> Result<(Value, u64)> {
+        let project = self.get(id)?;
+        let mut inner = self.printer.lock();
+        if inner.filament.active() {
+            return Err(AppError::conflict("Đợi đổi filament kết thúc trước khi bắt đầu in."));
         }
-        let result = self.submit(id, input, token).await;
-        if result.is_err() {
+        if inner.maintenance.active() {
+            return Err(AppError::conflict(
+                "Đang hiệu chuẩn hoặc chưa rõ kết quả hiệu chuẩn. Kiểm tra máy trước khi in.",
+            ));
+        }
+        if inner.queue_active && token != Some(inner.queue_token) {
+            return Err(AppError::conflict(
+                "Hàng đợi đang chạy. Đợi hoặc hủy hàng đợi trước khi in riêng.",
+            ));
+        }
+        if inner.job_pending || inner.config_pending {
+            return Err(AppError::conflict("Đang gửi tác vụ in hoặc đổi kết nối. Vui lòng đợi."));
+        }
+        if token.is_some_and(|token| !inner.queue_active || token != inner.queue_token) {
+            return Err(AppError::conflict("Hàng đợi đã bị hủy."));
+        }
+        inner.assert_ready()?;
+        build_print_request(&project, input, &inner.snapshot())?;
+        let size = fs::metadata(self.file(id))
+            .map_err(|_| AppError::new("Không đọc được tệp in để gửi.", 500))?
+            .len();
+        inner.job_pending = true;
+        inner.job_progress = Some((0, size));
+        inner.event("Đang gửi tệp tới thẻ nhớ máy in…", "info");
+        Ok((project, size))
+    }
+
+    async fn submit_reserved(
+        &self, id: &str, input: &Value, token: Option<u64>, project: &Value, size: u64,
+    ) -> Result<()> {
+        let result = self.submit(id, input, token, project, size).await;
+        if let Err(error) = &result {
             let mut inner = self.printer.lock();
             inner.cancel_submission();
             inner.job_pending = false;
+            inner.job_progress = None;
+            inner.event(error.message.clone(), "error");
         }
         result
     }
 
-    async fn submit(&self, id: &str, input: &Value, token: Option<u64>) -> Result<()> {
-        let project = self.get(id)?;
-        let check = |inner: &Inner| {
-            inner.assert_ready()?;
-            build_print_request(&project, input, &inner.snapshot())
-        };
-        {
-            let mut inner = self.printer.lock();
-            check(&inner)?;
-            inner.event("Đang gửi tệp tới thẻ nhớ máy in…", "info");
-        }
+    async fn upload_print_file(&self, id: &str, size: u64) -> Result<()> {
+        let local = self.file(id);
+        let remote = format!("{id}.gcode.3mf");
+        // A new temporary name makes SIZE meaningful even if an older printable copy exists.
+        let stage = format!("p2s-{}.part", new_id()?);
+        let mut stage_requested = false;
         let upload = async {
             let mut ftp = self.storage.open().await?;
-            ftp.upload(&self.file(id), &format!("{id}.gcode.3mf")).await
+            stage_requested = true;
+            let confirmed = ftp
+                .upload(&local, &stage, |sent| self.printer.lock().job_progress = Some((sent, size)))
+                .await?;
+            if confirmed && ftp.rename(&stage, &remote).await.is_ok() {
+                return Ok(());
+            }
+            drop(ftp);
+            // The printer can temporarily stop accepting connections near the end of a large upload.
+            // Recover only a fully written temporary copy, and never retry the MQTT print command.
+            tokio::time::timeout(Duration::from_secs(45), async {
+                loop {
+                    if let Ok(mut ftp) = self.storage.open().await {
+                        if let Ok(actual) = ftp.size(&stage).await {
+                            if actual != size {
+                                return Err(AppError::new("Tệp trên USB chưa đủ dung lượng.", 502));
+                            }
+                            return ftp.rename(&stage, &remote).await;
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
+            })
+            .await
+            .map_err(|_| AppError::new("Máy in chưa xác nhận tệp đã gửi.", 502))?
         };
-        upload.await.map_err(|_| {
-            AppError::new(
-                "Không gửi được tệp qua FTPS cổng 990. Kiểm tra Developer Mode, thẻ nhớ và kết nối.",
+        if upload.await.is_err() {
+            if stage_requested {
+                let _ = tokio::time::timeout(Duration::from_secs(5), async {
+                    self.storage.open().await?.remove(&stage).await
+                }).await;
+            }
+            return Err(AppError::new(
+                "Không xác nhận được tệp trên USB qua FTPS. Chưa gửi lệnh bắt đầu in.",
                 502,
-            )
-        })?;
+            ));
+        }
+        Ok(())
+    }
+
+    async fn submit(&self, id: &str, input: &Value, token: Option<u64>, project: &Value, size: u64) -> Result<()> {
+        self.upload_print_file(id, size).await?;
+        self.printer.wait_until_fresh(Duration::from_secs(30)).await?;
         let payload = {
             let mut inner = self.printer.lock();
             if token.is_some_and(|token| !inner.queue_active || inner.queue_token != token) {
                 return Err(AppError::conflict("Hàng đợi đã bị hủy."));
             }
-            // The upload can take minutes, so check the printer again before starting.
-            let mut payload = check(&inner)?;
+            inner.assert_ready()?;
+            let mut payload = build_print_request(project, input, &inner.snapshot())?;
             let sequence = u32::from_be_bytes(random::<4>().map_err(|_| broken())?);
             payload["print"]["sequence_id"] = json!(sequence.to_string());
             inner.hold_submission();
@@ -420,6 +483,33 @@ mod tests {
         library.printer.lock().queue_active = false;
         assert_eq!(library.remove(id).await.unwrap(), json!({ "ok": true, "usb": "unconfigured" }));
         assert!(library.list().unwrap().is_empty() && !library.file(id).exists());
+    }
+
+    #[tokio::test]
+    async fn background_start_reserves_the_printer_and_reports_a_transfer_failure() {
+        let library = library();
+        let project = add(&library, "a.gcode.3mf").await;
+        let id = project["id"].as_str().unwrap();
+        let trays = json!([{ "id": "0", "tray_type": "PLA" }, { "id": "1", "tray_type": "PETG" }]);
+        library.printer.receive(&json!({ "print": { "gcode_state": "IDLE", "sdcard": true, "ams": {
+            "ams": [{ "id": "0", "tray": trays }]
+        } } })).await;
+        let unconfirmed = json!({ "plate": 2, "useAms": false });
+        assert_eq!(library.start_background(id.to_string(), unconfirmed).unwrap_err().status, 400);
+        assert_eq!(library.printer.snapshot()["jobPending"], false);
+        let input = json!({
+            "confirmed": true, "plate": 2, "useAms": true, "mappingMode": "manual", "mapping": [0, -1, 1]
+        });
+        library.start_background(id.to_string(), input.clone()).unwrap();
+        assert_eq!(library.printer.snapshot()["jobPending"], true);
+        assert_eq!(library.start_background(id.to_string(), input).unwrap_err().status, 409);
+        tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            while library.printer.snapshot()["jobPending"] == true {
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+        assert_eq!(library.printer.events()[0]["kind"], "error");
+        assert!(library.printer.events()[0]["message"].as_str().unwrap().contains("FTPS"));
     }
 
     #[tokio::test]

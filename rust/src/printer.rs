@@ -132,6 +132,7 @@ pub struct Inner {
     pub sequence: u64,
     generation: u64,
     pub job_pending: bool,
+    pub job_progress: Option<(u64, u64)>,
     pub config_pending: bool,
     pub queue_active: bool,
     /// Changes with every queue run, so a cancelled run cannot start its next file.
@@ -165,6 +166,7 @@ impl Inner {
             sequence: 0,
             generation: 0,
             job_pending: false,
+            job_progress: None,
             config_pending: false,
             queue_active: false,
             queue_token: 0,
@@ -246,6 +248,10 @@ impl Inner {
             ("lastReport", json!(self.last_report.map(|(_, ms)| iso(ms)))),
             ("fresh", json!(self.fresh())),
             ("jobPending", json!(self.job_pending)),
+            (
+                "jobProgress",
+                self.job_progress.map_or(Value::Null, |(sent, total)| json!({ "sent": sent, "total": total })),
+            ),
             ("configPending", json!(self.config_pending)),
             ("amsAutoRefill", auto_refill),
             ("amsAutoRefillPending", json!(self.refill_pending)),
@@ -351,6 +357,7 @@ impl Inner {
     /// Keeps the printer reserved until it reports the new job, or for 60 seconds.
     pub fn hold_submission(&mut self) {
         self.job_pending = true;
+        self.job_progress = None;
         self.submission_deadline = Some(Instant::now() + Duration::from_secs(60));
     }
 
@@ -469,6 +476,19 @@ impl Printer {
         self.notify();
         if let Some(outgoing) = follow_up {
             let _ = self.deliver(outgoing).await;
+        }
+    }
+
+    pub async fn wait_until_fresh(&self, limit: Duration) -> Result<()> {
+        let mut changes = self.changed.subscribe();
+        let fresh = matches!(tokio::time::timeout(limit, changes.wait_for(|_| self.lock().fresh())).await, Ok(Ok(_)));
+        if fresh {
+            Ok(())
+        } else {
+            Err(AppError::new(
+                "Đã chuyển tệp nhưng chưa nhận lại trạng thái máy in. Chưa gửi lệnh bắt đầu in.",
+                504,
+            ))
         }
     }
 

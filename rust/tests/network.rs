@@ -199,7 +199,10 @@ async fn ftps_reuses_the_tls_session_and_transfers_binary_ranges() {
 
     let mut ftp = PrinterFtp::open(&config, port).await.unwrap();
     fs::write(dir.join("job.3mf"), &video).unwrap();
-    ftp.upload(&dir.join("job.3mf"), "job.gcode.3mf").await.unwrap();
+    let mut sent = 0;
+    assert!(ftp.upload(&dir.join("job.3mf"), "job.part", |bytes| sent = bytes).await.unwrap());
+    assert_eq!(ftp.size("job.part").await.unwrap(), sent);
+    ftp.rename("job.part", "job.gcode.3mf").await.unwrap();
     assert!(fs::read(home.join("job.gcode.3mf")).unwrap() == video, "upload must be byte-identical");
     ftp.remove("job.gcode.3mf").await.unwrap();
     assert!(!home.join("job.gcode.3mf").exists());

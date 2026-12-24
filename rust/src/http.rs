@@ -569,6 +569,11 @@ async fn download_project(
 }
 
 async fn start_project(State(app): Shared, Path(id): Path<String>, Input(input): Input) -> Result<Response> {
+    if input["background"] == true {
+        app.library.start_background(id, input)?;
+        let answer = json!({ "ok": true, "message": "Đã nhận yêu cầu in. Theo dõi tiến độ gửi tệp trên trang Tổng quan." });
+        return Ok((StatusCode::ACCEPTED, Json(answer)).into_response());
+    }
     app.library.start(&id, &input, None).await?;
     let answer = json!({ "ok": true, "message": "Đã gửi tác vụ. Chờ máy in xác nhận." });
     Ok((StatusCode::ACCEPTED, Json(answer)).into_response())

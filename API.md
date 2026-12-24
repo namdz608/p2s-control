@@ -147,6 +147,7 @@ Khi hiệu chuẩn đang hoạt động, in riêng/hàng đợi/đổi cấu hì
 - `mappingMode: "manual"` dùng đúng khay đã chọn từ dữ liệu AMS, kể cả khi màu hoặc loại nhựa đã khai báo khác trong tệp hoặc khay chưa khai báo vật liệu. Giao diện nhắc kiểm tra cuộn thực tế trước khi gửi in. `"auto"` hoặc bỏ trường này yêu cầu đúng loại nhựa và kiểm tra màu trước khi gửi. Khay không có trong dữ liệu AMS luôn bị từ chối. Hàng đợi tiếp tục chọn khay tự động.
 - Với cuộn ngoài, `useAms: false`; chỉ chấp nhận plate một vật liệu.
 - `confirmed: true` xác nhận tệp đã slice đúng P2S/đầu phun/vật liệu và bàn in sẵn sàng.
+- Với server Rust, `background: true` trả `202` ngay sau khi kiểm tra yêu cầu và khóa gửi trùng. `GET /api/v1/printer` trả `printer.jobPending`, `printer.jobProgress` với số byte `sent` và `total` trong lúc truyền, cùng lỗi gửi in trong `events`. Bỏ trường `background` để đợi server phát lệnh như trước.
 - Máy phải có dữ liệu mới, đang rảnh, không báo lỗi in và xác nhận có thẻ nhớ. Tệp được gửi qua FTPS trước khi phát lệnh MQTT. Khóa gửi trùng được giữ trong lúc chờ phản hồi/trạng thái mới; nếu hết 60 giây sẽ có thông báo cần kiểm tra máy trước khi thử lại.
 
 ### In tất cả theo hàng đợi

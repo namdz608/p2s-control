@@ -89,13 +89,26 @@ impl PrinterFtp {
         step(self.0.rm(file)).await
     }
 
-    pub async fn upload(&mut self, local: &Path, remote: &str) -> Result<()> {
+    pub async fn size(&mut self, path: &str) -> Result<u64> {
+        step(self.0.size(path)).await.map(|size| size as u64)
+    }
+
+    pub async fn rename(&mut self, from: &str, to: &str) -> Result<()> {
+        step(self.0.rename(from, to)).await
+    }
+
+    /// Returns false when the data was sent but the control connection did not confirm it.
+    pub async fn upload(&mut self, local: &Path, remote: &str, progress: impl FnMut(u64)) -> Result<bool> {
         let mut source = tokio::fs::File::open(local)
             .await
             .map_err(|_| AppError::new("Không đọc được tệp in để gửi.", 500))?;
         let mut target = step(self.0.put_with_stream(remote)).await?;
-        copy(&mut source, &mut target).await?;
-        step(target.finish()).await
+        copy(&mut source, &mut target, progress).await?;
+        match tokio::time::timeout(IDLE, target.finish()).await {
+            Ok(Ok(())) => Ok(true),
+            Ok(Err(FtpError::UnexpectedResponse(_))) => Err(unreachable_error()),
+            _ => Ok(false),
+        }
     }
 
     /// Copies `length` bytes from `start`. Returns how many arrived before the end of the file.
@@ -112,7 +125,7 @@ impl PrinterFtp {
         }
         let source = step(self.0.retr_as_stream(file)).await?;
         // Dropping the client afterwards ends a partial transfer.
-        copy(&mut source.take(length), target).await
+        copy(&mut source.take(length), target, |_| {}).await
     }
 }
 
@@ -126,7 +139,11 @@ async fn optional<T>(work: impl Future<Output = suppaftp::FtpResult<T>>) -> Resu
 }
 
 /// The timeout covers each read and write, so a large file may take as long as it needs.
-async fn copy<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(source: &mut R, target: &mut W) -> Result<u64> {
+async fn copy<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
+    source: &mut R,
+    target: &mut W,
+    mut progress: impl FnMut(u64),
+) -> Result<u64> {
     let mut buffer = vec![0; 64 * 1024];
     let mut total = 0;
     loop {
@@ -137,6 +154,7 @@ async fn copy<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(source: &mut R, targe
         }
         step(target.write_all(&buffer[..count])).await?;
         total += count as u64;
+        progress(total);
     }
 }
 
