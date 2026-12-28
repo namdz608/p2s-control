@@ -1522,10 +1522,10 @@ function openModelPreview(id, options = {}) {
   modelOptions = { ...modelProject.previewView, ...options };
   $('#model-project-name').textContent = modelProject.name;
   const select = $('#model-plate');
-  select.replaceChildren(
-    ...modelProject.plates.map(({ number }) => new Option(`Plate ${number}`, number)),
-  );
-  if (modelProject.plates.some(({ number }) => String(number) === options.plate)) {
+  const choices = modelProject.plates.map(({ number }) => new Option(`Plate ${number}`, number));
+  if (choices.length > 1) choices.push(new Option('Tổng thể đã lắp', 'assembly'));
+  select.replaceChildren(...choices);
+  if (choices.some(({ value }) => value === options.plate)) {
     select.value = options.plate;
   }
   $('#model-dialog').showModal();
@@ -1538,6 +1538,7 @@ async function loadModelPreview() {
   status.textContent = 'Đang tải mô hình 3D…';
   status.hidden = false;
   const plate = $('#model-plate').value;
+  const assembly = plate === 'assembly';
   const project = modelProject;
   const request = (modelRequest = new AbortController());
   const current = () => !request.signal.aborted && $('#model-dialog').open;
@@ -1568,7 +1569,7 @@ async function loadModelPreview() {
         angle: $('#model-angle'),
         reset: $('#model-reset'),
       },
-      modelOptions,
+      { ...modelOptions, assembly },
     );
     status.hidden = true;
     $('#model-help').hidden = false;

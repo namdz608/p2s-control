@@ -1,4 +1,4 @@
-//! Extracts the meshes of one plate for the browser's 3D viewer. Blocking; run off the async threads.
+//! Extracts meshes for the browser's 3D viewer. Blocking; run off the async threads.
 use crate::archive::{names, open, read_entry, Archive};
 use crate::error::{AppError, Result};
 use crate::xml::{self, local_name, Node};
@@ -7,17 +7,18 @@ use meshopt::{simplify, simplify_sloppy, typed_to_bytes, SimplifyOptions, Vertex
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 
 const ROOT: &str = "3D/3dmodel.model";
 const SETTINGS: &str = "Metadata/model_settings.config";
+const ASSEMBLY_MODEL: &str = "Metadata/assembly_model.json";
 const MODEL_LIMIT: u64 = 512 << 20;
 const PART_LIMIT: u64 = 256 << 20;
 const SOURCE_VALUES: usize = 9_000_000;
 const PREVIEW_INDICES: usize = 65_000 * 3;
-const PLATE_FACE_LIMIT: usize = 750_000;
+const PREVIEW_FACE_LIMIT: usize = 750_000;
 type Matrix = [f64; 12];
 const IDENTITY: Matrix = [1., 0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0.];
 
@@ -30,12 +31,21 @@ fn oversized() -> AppError {
 fn unavailable() -> AppError {
     AppError::new("Tệp không có mô hình 3D cho plate này.", 404)
 }
+pub fn assembly_unavailable() -> AppError {
+    AppError::new("Tệp chưa lưu đủ vị trí lắp ráp để xem mô hình hoàn chỉnh.", 404)
+}
 
 struct Reference {
     object: String,
     transform: Option<String>,
     path: Option<String>,
     hidden: bool,
+}
+
+struct Volume {
+    name: String,
+    id: String,
+    local: Matrix,
 }
 
 struct Mesh {
@@ -348,12 +358,12 @@ fn multiply(parent: &Matrix, child: &Matrix) -> Matrix {
     })
 }
 
-struct Scene {
+struct Scene<'a> {
     zip: Archive,
     total: u64,
     documents: HashMap<String, Document>,
-    settings: Option<Node>,
-    colors: Vec<(String, String)>,
+    settings: Option<&'a Node>,
+    colors: HashMap<String, &'a str>,
     mesh_ids: HashMap<(String, String), usize>,
     /// Which document, object and mesh each output mesh comes from.
     meshes: Vec<(String, String, usize)>,
@@ -363,7 +373,7 @@ struct Scene {
     visited: usize,
 }
 
-impl Scene {
+impl Scene<'_> {
     fn load(&mut self, name: &str) -> Result<()> {
         if self.documents.contains_key(name) {
             return Ok(());
@@ -380,15 +390,27 @@ impl Scene {
     }
 
     fn color(&self, extruder: Option<&str>) -> Option<&str> {
-        self.colors.iter().find(|(id, _)| Some(id.as_str()) == extruder).map(|(_, color)| color.as_str())
+        self.colors.get(extruder?).copied()
     }
 
-    fn add(&mut self, name: &str, id: &str, transform: &Matrix, owner: &str) -> Result<()> {
-        let assigned = self.settings.as_ref().and_then(|config| {
+    fn add(
+        &mut self,
+        name: &str,
+        id: &str,
+        transform: &Matrix,
+        owner: &str,
+        part: Option<&Node>,
+    ) -> Result<()> {
+        self.visited += 1;
+        if self.visited > 20_000 {
+            return Err(oversized());
+        }
+        let assigned = self.settings.and_then(|config| {
             config.children("object").find(|object| object.attribute("id") == Some(owner))
         });
-        let part =
-            assigned.and_then(|object| object.children("part").find(|part| part.attribute("id") == Some(id)));
+        let part = part.or_else(|| {
+            assigned.and_then(|object| object.children("part").find(|part| part.attribute("id") == Some(id)))
+        });
         if let Some("support_enforcer" | "support_blocker" | "negative_part" | "modifier" | "modifier_part") =
             part.and_then(|part| part.attribute("subtype"))
         {
@@ -398,10 +420,6 @@ impl Scene {
             .color(part.and_then(|part| part.metadata("extruder")))
             .or_else(|| self.color(assigned.and_then(|object| object.metadata("extruder"))))
             .map(str::to_string);
-        self.visited += 1;
-        if self.visited > 20_000 {
-            return Err(oversized());
-        }
         let key = (name.to_string(), id.to_string());
         let too_deep = self.ancestors.contains(&key) || self.ancestors.len() >= 32;
         if too_deep || !transform.iter().all(|value| value.is_finite()) {
@@ -418,7 +436,7 @@ impl Scene {
             }
             self.ancestors.push(key);
             for (target, child, transform) in children {
-                self.add(&target, &child, &transform, owner)?;
+                self.add(&target, &child, &transform, owner, None)?;
             }
             self.ancestors.pop();
             return Ok(());
@@ -428,7 +446,7 @@ impl Scene {
             self.meshes.extend((0..meshes.len()).map(|index| (name.into(), id.into(), index)));
             start
         });
-        let only = (self.colors.len() == 1).then(|| self.colors[0].1.as_str());
+        let only = self.colors.values().next().copied().filter(|_| self.colors.len() == 1);
         let mut instances = Vec::new();
         for (index, (filament, mesh)) in meshes.iter().enumerate() {
             if self.instances.len() + instances.len() >= 2000 {
@@ -446,13 +464,41 @@ impl Scene {
         Ok(())
     }
 
+    /// The slicer numbers volumes by breadth-first order of the leaf meshes.
+    fn volumes(&mut self, name: String, id: String) -> Result<Vec<Volume>> {
+        let mut pending = VecDeque::from([(Volume { name, id, local: IDENTITY }, 0)]);
+        let mut volumes = Vec::new();
+        let mut visited = 0;
+        while let Some((volume, depth)) = pending.pop_front() {
+            visited += 1;
+            if depth >= 32 {
+                return Err(invalid());
+            }
+            self.load(&volume.name)?;
+            let object = self.documents[&volume.name].objects.get(&volume.id).ok_or_else(invalid)?;
+            if object.meshes.is_some() {
+                volumes.push(volume);
+                continue;
+            }
+            if visited + pending.len() + object.components.len() > 20_000 {
+                return Err(oversized());
+            }
+            for component in &object.components {
+                let name = model_path(&volume.name, component.path.as_deref());
+                let local = multiply(&volume.local, &matrix(component.transform.as_deref())?);
+                pending.push_back((Volume { name, id: component.object.clone(), local }, depth + 1));
+            }
+        }
+        Ok(volumes)
+    }
+
     fn fit_face_budget(&mut self) -> Result<()> {
-        if self.faces <= PLATE_FACE_LIMIT {
+        if self.faces <= PREVIEW_FACE_LIMIT {
             return Ok(());
         }
         // Reserve a face for each instance, then scale the rest of each shared mesh
-        // by the same ratio. Counts include every use of the mesh on the plate.
-        let extra_budget = (PLATE_FACE_LIMIT - self.instances.len()) as u64;
+        // by the same ratio. Counts include every use of the mesh in the scene.
+        let extra_budget = (PREVIEW_FACE_LIMIT - self.instances.len()) as u64;
         let extra_faces = (self.faces - self.instances.len()) as u64;
         for (name, id, part) in &self.meshes {
             let (_, mesh) = self
@@ -502,6 +548,17 @@ impl Scene {
     }
 }
 
+/// Bambu Studio numbers copies of an object in build order, including hidden copies.
+fn build_instances(build: &[Reference]) -> impl Iterator<Item = (&Reference, usize)> {
+    let mut copies = HashMap::new();
+    build.iter().map(move |item| {
+        let count = copies.entry(item.object.as_str()).or_insert(0);
+        let instance = *count;
+        *count += 1;
+        (item, instance)
+    })
+}
+
 /// Which build items belong to the plate, matched by object and copy number.
 fn select_items(build: &[Reference], settings: Option<&Node>, plate: u32, only_plate: bool) -> Vec<bool> {
     let plates: Vec<&Node> = settings.into_iter().flat_map(|config| config.children("plate")).collect();
@@ -515,23 +572,116 @@ fn select_items(build: &[Reference], settings: Option<&Node>, plate: u32, only_p
     if members.is_empty() && only_plate && plates.len() <= 1 {
         return vec![true; build.len()];
     }
-    let mut copies: HashMap<&str, u32> = HashMap::new();
-    let mut included = Vec::new();
-    for item in build {
-        let count = copies.entry(&item.object).or_default();
-        let instance = count.to_string();
-        *count += 1;
-        included.push(members.contains(&(Some(item.object.as_str()), Some(instance.as_str()))));
-    }
-    included
+    build_instances(build)
+        .map(|(item, instance)| {
+            members.contains(&(Some(item.object.as_str()), Some(instance.to_string().as_str())))
+        })
+        .collect()
 }
 
-/// Returns gzip-compressed JSON with `meshes` and `instances`.
-pub fn read_plate_model(path: &Path, plate: u32, only_plate: bool, filaments: &Value) -> Result<Vec<u8>> {
+fn add_assembly(scene: &mut Scene<'_>, build: &[Reference]) -> Result<()> {
+    let mut instances = HashMap::new();
+    let mut volumes: HashMap<&str, HashMap<usize, Matrix>> = HashMap::new();
+    let entries = scene.settings.into_iter().flat_map(|config| config.children("assemble"));
+    for entry in entries.flat_map(|assembly| assembly.children("assemble_item")) {
+        let object = entry.attribute("object_id").ok_or_else(invalid)?;
+        let transform = matrix(Some(entry.attribute("transform").ok_or_else(invalid)?))?;
+        if let Some(volume) = entry.attribute("volume_id") {
+            let volume = volume.parse().map_err(|_| invalid())?;
+            volumes.entry(object).or_default().insert(volume, transform);
+        } else {
+            let instance = entry.attribute("instance_id").and_then(|id| id.parse().ok());
+            let instance = instance.ok_or_else(invalid)?;
+            instances.insert((object, instance), transform);
+        }
+    }
+    // `offset` is used for the exploded view. The assembled position is in `transform`.
+    for (item, instance) in build_instances(build).filter(|(item, _)| !item.hidden) {
+        let transform = instances.get(&(item.object.as_str(), instance)).ok_or_else(assembly_unavailable)?;
+        let name = model_path(ROOT, item.path.as_deref());
+        if let Some(transforms) = volumes.get(item.object.as_str()) {
+            for (index, volume) in scene.volumes(name, item.object.clone())?.iter().enumerate() {
+                let local = transforms.get(&index).unwrap_or(&volume.local);
+                scene.add(&volume.name, &volume.id, &multiply(transform, local), &item.object, None)?;
+            }
+        } else {
+            scene.add(&name, &item.object, transform, &item.object, None)?;
+        }
+    }
+    Ok(())
+}
+
+fn assembly_matrix(node: &Value) -> Result<Matrix> {
+    let values = node["assemble_transform"].as_array().filter(|values| values.len() == 16);
+    let values = values.ok_or_else(invalid)?;
+    let mut matrix = IDENTITY;
+    for (index, source) in [0, 4, 8, 1, 5, 9, 2, 6, 10, 3, 7, 11].into_iter().enumerate() {
+        matrix[index] = values[source].as_f64().ok_or_else(invalid)?;
+    }
+    Ok(matrix)
+}
+
+fn add_independent_assembly(scene: &mut Scene<'_>, build: &[Reference], model: &Value) -> Result<()> {
+    if model["version"].as_u64() != Some(1) {
+        return Err(invalid());
+    }
+    let groups = model["nodes"].as_array().ok_or_else(invalid)?;
+    let items: HashMap<_, _> = build.iter().map(|item| (item.object.as_str(), item)).collect();
+    let mut sources = HashMap::new();
+    for object in scene.settings.into_iter().flat_map(|settings| settings.children("object")) {
+        let Some(item) = object.attribute("id").and_then(|id| items.get(id)) else {
+            continue;
+        };
+        let parts: Vec<_> = object.children("part").collect();
+        if !parts.iter().any(|part| part.attribute("uuid").is_some()) {
+            continue;
+        }
+        let name = model_path(ROOT, item.path.as_deref());
+        for (index, volume) in scene.volumes(name, item.object.clone())?.into_iter().enumerate() {
+            let matches_id = |part: &&Node| part.attribute("id") == Some(volume.id.as_str());
+            let part = parts.get(index).copied().filter(matches_id);
+            let part = part.or_else(|| parts.iter().copied().find(matches_id));
+            if let Some((guid, part)) = part.and_then(|part| part.attribute("uuid").map(|guid| (guid, part)))
+            {
+                sources.entry(guid).or_insert((volume, item.object.as_str(), part));
+            }
+        }
+    }
+    for group in groups {
+        let leaves = group["nodes"].as_array().ok_or_else(invalid)?;
+        let mut placed = Vec::new();
+        for leaf in leaves {
+            let guid = leaf["volume"].as_str().ok_or_else(invalid)?;
+            // Bambu Studio drops references to parts that have since been removed.
+            if let Some(source) = sources.get(guid) {
+                placed.push((source, assembly_matrix(leaf)?));
+            }
+        }
+        if placed.is_empty() {
+            continue;
+        }
+        let parents = match group["instances"].as_array() {
+            Some(copies) if copies.is_empty() => vec![IDENTITY],
+            Some(copies) => copies.iter().map(assembly_matrix).collect::<Result<Vec<_>>>()?,
+            None => vec![assembly_matrix(group)?],
+        };
+        for parent in parents {
+            for ((volume, owner, part), local) in &placed {
+                let transform = multiply(&parent, local);
+                scene.add(&volume.name, &volume.id, &transform, owner, Some(part))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Returns gzip-compressed JSON for a plate, or for the assembly when `plate` is absent.
+pub fn read_model(path: &Path, plate: Option<u32>, only_plate: bool, filaments: &[Value]) -> Result<Vec<u8>> {
+    let missing_model = if plate.is_some() { unavailable } else { assembly_unavailable };
     let mut zip = open(path).ok_or_else(invalid)?;
     let names = names(&zip);
     if !names.iter().any(|name| name == ROOT) {
-        return Err(unavailable());
+        return Err(missing_model());
     }
     let mut settings = None;
     if names.iter().any(|name| name == SETTINGS) {
@@ -539,15 +689,15 @@ pub fn read_plate_model(path: &Path, plate: u32, only_plate: bool, filaments: &V
         let text = String::from_utf8_lossy(&data);
         settings = Some(xml::parse(text.trim_start_matches('\u{feff}')).ok_or_else(invalid)?);
     }
-    let colors = filaments.as_array().into_iter().flatten().filter_map(|filament| {
+    let colors = filaments.iter().filter_map(|filament| {
         let color = filament["color"].as_str().filter(|c| c.len() == 7 && c.starts_with('#'))?;
-        Some((filament["id"].to_string(), color.to_string()))
+        Some((filament["id"].to_string(), color))
     });
     let mut scene = Scene {
         zip,
         total: 0,
         documents: HashMap::new(),
-        settings,
+        settings: settings.as_ref(),
         colors: colors.collect(),
         mesh_ids: HashMap::new(),
         meshes: Vec::new(),
@@ -558,15 +708,23 @@ pub fn read_plate_model(path: &Path, plate: u32, only_plate: bool, filaments: &V
     };
     scene.load(ROOT)?;
     let build = std::mem::take(&mut scene.documents.get_mut(ROOT).ok_or_else(invalid)?.build);
-    let included = select_items(&build, scene.settings.as_ref(), plate, only_plate);
-    for (item, included) in build.iter().zip(included) {
-        if included && !item.hidden {
-            let name = model_path(ROOT, item.path.as_deref());
-            scene.add(&name, &item.object, &matrix(item.transform.as_deref())?, &item.object)?;
+    if let Some(plate) = plate {
+        let included = select_items(&build, scene.settings, plate, only_plate);
+        for (item, included) in build.iter().zip(included) {
+            if included && !item.hidden {
+                let name = model_path(ROOT, item.path.as_deref());
+                scene.add(&name, &item.object, &matrix(item.transform.as_deref())?, &item.object, None)?;
+            }
         }
+    } else if names.iter().any(|name| name == ASSEMBLY_MODEL) {
+        let data = read_entry(&mut scene.zip, ASSEMBLY_MODEL, 1 << 20).ok_or_else(oversized)?;
+        let assembly = serde_json::from_slice(&data).map_err(|_| invalid())?;
+        add_independent_assembly(&mut scene, &build, &assembly)?;
+    } else {
+        add_assembly(&mut scene, &build)?;
     }
     if scene.instances.is_empty() {
-        return Err(unavailable());
+        return Err(missing_model());
     }
     scene.fit_face_budget()?;
     scene.write().map_err(|_| invalid())
@@ -579,7 +737,7 @@ mod tests {
 
     fn read(entries: &[(&str, &[u8])], plate: u32, only: bool, filaments: Value) -> Result<Value> {
         let file = sample(entries);
-        let data = read_plate_model(&file.0, plate, only, &filaments)?;
+        let data = read_model(&file.0, Some(plate), only, filaments.as_array().unwrap())?;
         Ok(serde_json::from_reader(flate2::read::GzDecoder::new(&data[..])).unwrap())
     }
 
@@ -613,6 +771,97 @@ mod tests {
         assert_eq!(model["instances"][0]["color"], "#111111");
         assert_eq!(model["instances"][1]["color"], "#222222", "painted faces keep their filament");
         assert_eq!(read(entries, 2, false, colors).unwrap_err().status, 404);
+    }
+
+    #[test]
+    fn assembly_uses_saved_positions_instead_of_plate_layout() {
+        let root = format!(
+            "<model><resources><object id='1'><components><component objectid='6' \
+            transform='1 0 0 0 1 0 0 0 1 10 0 0'/></components></object>\
+            <object id='6'><components><component objectid='7'/></components></object>\
+            <object id='7'>{TRIANGLE}</object><object id='2'>{TRIANGLE}</object></resources><build>\
+            <item objectid='1' printable='0'/><item objectid='1' transform='1 0 0 0 1 0 0 0 1 256 0 0'/>\
+            <item objectid='2' transform='1 0 0 0 1 0 0 0 1 512 0 0'/></build></model>"
+        );
+        let first = "<assemble_item object_id='1' instance_id='1' transform='0 1 0 -1 0 0 0 0 1 3 4 5' \
+            offset='90 90 90'/><assemble_item object_id='1' volume_id='0' transform='1 0 0 0 1 0 0 0 1 2 0 0'/>";
+        let second = "<assemble_item object_id='2' instance_id='0' transform='1 0 0 0 1 0 0 0 1 3 6 5'/>";
+        let file = |assembly: &str| {
+            let settings = format!(
+                "<config><object id='1'><metadata key='extruder' value='1'/></object>\
+                <object id='2'><metadata key='extruder' value='2'/></object><assemble>{assembly}</assemble>\
+                <plate><metadata key='plater_id' value='1'/><model_instance><metadata key='object_id' value='1'/>\
+                <metadata key='instance_id' value='1'/></model_instance></plate></config>"
+            );
+            sample(&[(ROOT, root.as_bytes()), (SETTINGS, settings.as_bytes())])
+        };
+        let filaments = [json!({ "id": 1, "color": "#111111" }), json!({ "id": 2, "color": "#222222" })];
+        let archive = file(&format!("{first}{second}"));
+        let preview = |plate| {
+            let data = read_model(&archive.0, plate, false, &filaments).unwrap();
+            serde_json::from_reader::<_, Value>(flate2::read::GzDecoder::new(&data[..])).unwrap()
+        };
+        let assembly = preview(None);
+        assert_eq!(assembly["instances"].as_array().unwrap().len(), 4);
+        assert_eq!(
+            assembly["instances"][0]["matrix"],
+            json!([0., 1., 0., -1., 0., 0., 0., 0., 1., 3., 6., 5.])
+        );
+        assert_eq!(assembly["instances"][0]["color"], "#111111");
+        assert_eq!(assembly["instances"][2]["matrix"][9], 3.0);
+        assert_eq!(assembly["instances"][2]["color"], "#222222");
+        let plate = preview(Some(1));
+        assert_eq!(plate["instances"].as_array().unwrap().len(), 2);
+        assert_eq!(plate["instances"][0]["matrix"][9], 266.0);
+
+        for assembly in ["", first] {
+            let error = read_model(&file(assembly).0, None, false, &filaments).unwrap_err();
+            assert_eq!(error.status, 404);
+            assert_eq!(error.message, assembly_unavailable().message);
+        }
+    }
+
+    #[test]
+    fn independent_assembly_uses_guid_and_saved_groups() {
+        let root = format!(
+            "<model xmlns:p='x'><resources><object id='1'><components>\
+            <component p:path='/3D/Objects/part.model' objectid='7'/><component objectid='2'/>\
+            </components></object><object id='2'>{TRIANGLE}</object></resources>\
+            <build><item objectid='1'/></build></model>"
+        );
+        let external = format!("<model><resources><object id='7'>{TRIANGLE}</object></resources></model>");
+        let settings = b"<config><object id='1'><part id='7' uuid='kept' subtype='normal_part'>\
+            <metadata key='extruder' value='1'/></part><part id='2' uuid='omitted'/></object>\
+            <assemble><assemble_item object_id='1' instance_id='0' transform='1 0 0 0 1 0 0 0 1 512 0 0'/>\
+            </assemble></config>";
+        let matrix = |x, y, z| json!([1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z, 0, 0, 0, 1]);
+        let graph = json!({ "version": 1, "nodes": [{
+            "type": "group", "instances": [
+                { "assemble_transform": matrix(10, 20, 0), "offset_to_assembly": [90, 90, 90] },
+                { "assemble_transform": matrix(20, 30, 0) }
+            ], "nodes": [
+                { "type": "leaf", "volume": "kept", "assemble_transform": matrix(1, 2, 3) },
+                { "type": "leaf", "volume": "removed", "assemble_transform": matrix(10, 20, 30) }
+            ]
+        }] });
+        let json = serde_json::to_vec(&graph).unwrap();
+        let file = sample(&[
+            (ROOT, root.as_bytes()),
+            ("3D/Objects/part.model", external.as_bytes()),
+            (SETTINGS, settings),
+            (ASSEMBLY_MODEL, &json),
+        ]);
+        let filaments = [json!({ "id": 1, "color": "#111111" }), json!({ "id": 2, "color": "#222222" })];
+        let data = read_model(&file.0, None, false, &filaments).unwrap();
+        let scene: Value = serde_json::from_reader(flate2::read::GzDecoder::new(&data[..])).unwrap();
+        assert_eq!(scene["meshes"].as_array().unwrap().len(), 2);
+        assert_eq!(scene["instances"].as_array().unwrap().len(), 4);
+        assert_eq!(
+            scene["instances"][0]["matrix"],
+            json!([1., 0., 0., 0., 1., 0., 0., 0., 1., 11., 22., 3.])
+        );
+        assert_eq!(scene["instances"][2]["matrix"][9], 21.0);
+        assert_eq!(scene["instances"][0]["color"], "#111111");
     }
 
     #[test]

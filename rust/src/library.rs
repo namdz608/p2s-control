@@ -19,7 +19,7 @@ use unicode_normalization::UnicodeNormalization;
 const CACHE_BYTES: usize = 32 << 20;
 
 /// Compressed 3D previews, least recently used first.
-type PreviewCache = Vec<((String, u32), Arc<Vec<u8>>)>;
+type PreviewCache = Vec<((String, Option<u32>), Arc<Vec<u8>>)>;
 
 pub struct Library {
     projects: PathBuf,
@@ -255,7 +255,7 @@ impl Library {
         self.cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn cached(&self, key: &(String, u32)) -> Option<Arc<Vec<u8>>> {
+    fn cached(&self, key: &(String, Option<u32>)) -> Option<Arc<Vec<u8>>> {
         let mut cache = self.cache();
         let index = cache.iter().position(|(known, _)| known == key)?;
         let entry = cache.remove(index);
@@ -267,7 +267,15 @@ impl Library {
     /// Gzip-compressed JSON for the 3D viewer.
     pub async fn preview_model(&self, id: &str, plate: &str) -> Result<Arc<Vec<u8>>> {
         let project = self.get(id)?;
-        let number = plate_number(&project, plate)?;
+        let plates = project["plates"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let number = if plate == "assembly" {
+            if plates.len() < 2 {
+                return Err(model_preview::assembly_unavailable());
+            }
+            None
+        } else {
+            Some(plate_number(&project, plate)?)
+        };
         let key = (id.to_string(), number);
         if let Some(cached) = self.cached(&key) {
             return Ok(cached);
@@ -276,12 +284,15 @@ impl Library {
         if let Some(cached) = self.cached(&key) {
             return Ok(cached);
         }
-        let filaments = find_plate(&project, i64::from(number)).map(|plate| plate["filaments"].clone());
-        let filaments = filaments.unwrap_or_default();
-        let only = project["plates"].as_array().is_some_and(|plates| plates.len() == 1);
+        let filaments: Vec<Value> = plates
+            .iter()
+            .filter(|plate| number.is_none_or(|number| whole(&plate["number"]) == Some(i64::from(number))))
+            .flat_map(|plate| plate["filaments"].as_array().into_iter().flatten())
+            .cloned()
+            .collect();
+        let only = plates.len() == 1;
         let path = self.file(id);
-        let model =
-            blocking(move || model_preview::read_plate_model(&path, number, only, &filaments)).await?;
+        let model = blocking(move || model_preview::read_model(&path, number, only, &filaments)).await?;
         let model = Arc::new(model);
         // The project may have been deleted while its preview was being built.
         self.get(id)?;

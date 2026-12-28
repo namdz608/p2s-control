@@ -74,11 +74,31 @@ function previewGeometry(positions, indices) {
     ({ positions, indices } = compactGeometry(positions, coarse));
   }
 
-  let [reduced] = MeshoptSimplifier.simplify(indices, positions, 3, maxPreviewIndices, 0.01);
-  if (reduced.length > maxPreviewIndices) {
-    [reduced] = MeshoptSimplifier.simplifySloppy(indices, positions, 3, null, maxPreviewIndices, 1);
-  }
+  const reduced = simplifyGeometry(positions, indices, maxPreviewIndices);
   if (!reduced.length || reduced.length > maxPreviewIndices) throw oversizedModel();
+  return compactGeometry(positions, reduced);
+}
+
+function simplifyGeometry(positions, indices, target) {
+  const [reduced] = MeshoptSimplifier.simplify(indices, positions, 3, target, 0.01);
+  if (reduced.length > target) {
+    return MeshoptSimplifier.simplifySloppy(indices, positions, 3, null, target, 1)[0];
+  }
+  return reduced;
+}
+
+export function reducePreviewGeometry(mesh, faces) {
+  const { positions, indices } = mesh;
+  if (faces * 3 >= indices.length) return mesh;
+  let reduced = simplifyGeometry(positions, indices, faces * 3);
+  if (!reduced.length || reduced.length > faces * 3) {
+    // Retain representative source faces when a tight target defeats simplification.
+    reduced = new Uint32Array(faces * 3);
+    for (let face = 0; face < faces; face++) {
+      const start = Math.floor((face * indices.length) / 3 / faces) * 3;
+      reduced.set(indices.subarray(start, start + 3), face * 3);
+    }
+  }
   return compactGeometry(positions, reduced);
 }
 

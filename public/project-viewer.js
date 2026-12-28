@@ -159,7 +159,10 @@ function createRenderer() {
 export function createProjectViewer(container, model, controls, options = {}) {
   const { canvas, renderer } = createRenderer();
   canvas.tabIndex = 0;
-  canvas.setAttribute('aria-label', 'Mô hình 3D của plate');
+  canvas.setAttribute(
+    'aria-label',
+    options.assembly ? 'Mô hình 3D đã lắp ráp' : 'Mô hình 3D của plate',
+  );
   canvas.setAttribute('aria-describedby', 'model-help');
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   const scene = new Scene();

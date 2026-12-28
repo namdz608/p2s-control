@@ -6,7 +6,7 @@ import { AppError } from '../errors/app-error.mjs';
 import { ProjectModel } from '../models/project.model.mjs';
 import { ProjectFolderModel } from '../models/project-folder.model.mjs';
 import { inspectArchive, readPlatePreview } from './project-archive.service.mjs';
-import { readPlateModel } from './project-model-preview.service.mjs';
+import { assemblyUnavailable, readPlateModel } from './project-model-preview.service.mjs';
 import { disablePrimeLine } from './project-prime-line.service.mjs';
 import { buildPrintRequest } from './print-request.service.mjs';
 import { uploadPrinterFile } from './printer-file.service.mjs';
@@ -77,18 +77,23 @@ export class ProjectService {
 
   async previewModel(id, plate, signal) {
     const project = await this.model.get(id);
-    const number = getPlateNumber(project, plate);
-    const key = `${id}:${number}`;
+    const assembly = plate === 'assembly';
+    if (assembly && project.plates.length < 2) throw assemblyUnavailable();
+    const target = assembly ? plate : getPlateNumber(project, plate);
+    const key = `${id}:${target}`;
     const cached = this.cachedPreview(key);
     if (cached) return cached;
     const preview = this.previewTail.then(async () => {
       signal?.throwIfAborted();
       const cached = this.cachedPreview(key);
       if (cached) return cached;
-      const model = await readPlateModel(this.model.file(id, 'gcode.3mf'), number, {
+      const plates = assembly
+        ? project.plates
+        : project.plates.filter(({ number }) => number === target);
+      const model = await readPlateModel(this.model.file(id, 'gcode.3mf'), target, {
         onlyPlate: project.plates.length === 1,
         signal,
-        filaments: project.plates.find((entry) => entry.number === number).filaments,
+        filaments: plates.flatMap(({ filaments }) => filaments ?? []),
       });
       const compressed = await gzipPreview(JSON.stringify(model), { level: 1 });
       await this.model.get(id);
